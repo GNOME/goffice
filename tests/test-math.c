@@ -78,7 +78,7 @@
 static double fake_sinpi (double x) { return x == floor (x) ? copysign(0,x) : sin (x * M_PI); }
 static double fake_cospi (double x) { return x + 0.5 == floor (x + 0.5) ? +0 : cos (x * M_PI); }
 static double fake_tanpi (double x) { x = fmod(x,1); return x + 0.5 == floor (x + 0.5) ? copysign (go_nan,x) : tan (x * M_PI); }
-static double fake_cotpi (double x) { x = fmod(x,1); return x == 0 ? copysign (go_nan,x) : fake_cospi (x) / fake_sinpi (x); }
+static double fake_cotpi (double x) { x = fmod(x,1); return x == 0 ? copysign (go_pinf,x) : fake_cospi (x) / fake_sinpi (x); }
 static double fake_atanpi (double x) { return atan (x) / M_PI; }
 static double fake_atan2pi (double y, double x) { return atan2 (y,x) / M_PI; }
 

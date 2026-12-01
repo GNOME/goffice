@@ -1281,11 +1281,11 @@ SUFFIX(go_cotpi) (DOUBLE x)
 	 * tanpi here.
 	 */
 
-	/* inf -> nan; -n -> -0; +n -> +0 */
+	/* inf -> nan; -n -> -Inf; +n -> +Inf */
 	x = SUFFIX(fmod) (x, 1.0);
 
 	if (x == 0)
-		return SUFFIX(copysign) (SUFFIX(go_nan), x);
+		return SUFFIX(copysign) (SUFFIX(go_pinf), x);
 	if (SUFFIX(fabs) (x) == CONST(0.5))
 		return SUFFIX(copysign) (0.0, x);
 	else
