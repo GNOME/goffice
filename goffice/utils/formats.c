@@ -192,7 +192,7 @@ guess_date_sep (void)
 	const GString *df = go_locale_get_date_format();
 	const char *s;
 
-	for (s = df->str; *s; s++) {
+	for (s = df->str; *s; ) {
 		switch (*s) {
 		case 'd': case 'm': case 'y':
 			while (g_ascii_isalpha (*s))
@@ -202,10 +202,13 @@ guess_date_sep (void)
 			if (*s != ',' &&
 			    g_unichar_ispunct (g_utf8_get_char (s)))
 				return g_utf8_get_char (s);
+			if (*s == '\0')
+				return '/';
 			break;
 		default:
-			; /* Nothing */
+			break;
 		}
+		s++;
 	}
 
 	return '/';
