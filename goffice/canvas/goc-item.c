@@ -123,7 +123,6 @@ enum {
 
 static GObjectClass *item_parent_class;
 
-static GParamSpecPool *style_property_spec_pool;
 static GQuark quark_property_parser;
 static GQuark quark_style_context;
 
@@ -299,7 +298,6 @@ goc_item_class_init (GocItemClass *item_klass)
 	item_klass->key_released = goc_item_key_released;
 #endif
 
-	style_property_spec_pool = g_param_spec_pool_new (FALSE);
 	quark_property_parser = g_quark_from_static_string ("gtk-rc-property-parser");
 	quark_style_context = g_quark_from_static_string ("GocItem::style-context");
 }
