@@ -292,8 +292,12 @@ go_action_combo_color_get_color (GOActionComboColor *a, gboolean *is_default)
 void
 go_action_combo_color_set_color (GOActionComboColor *a, GOColor color)
 {
-	GSList *ptr = gtk_action_get_proxies (GTK_ACTION (a));
+	g_return_if_fail (GO_IS_ACTION_COMBO_COLOR (a));
 
+	if (a->current_color == color)
+		return;
+
+	GSList *ptr = gtk_action_get_proxies (GTK_ACTION (a));
 	a->current_color = color;
 	for ( ; ptr != NULL ; ptr = ptr->next)
 		if (GO_IS_TOOL_COMBO_COLOR (ptr->data))
@@ -303,8 +307,13 @@ go_action_combo_color_set_color (GOActionComboColor *a, GOColor color)
 void
 go_action_combo_color_set_allow_alpha (GOActionComboColor *a, gboolean allow_alpha)
 {
-	GSList *ptr = gtk_action_get_proxies (GTK_ACTION (a));
+	g_return_if_fail (GO_IS_ACTION_COMBO_COLOR (a));
 
+	allow_alpha = !!allow_alpha;
+	if (a->allow_alpha == allow_alpha)
+		return;
+
+	GSList *ptr = gtk_action_get_proxies (GTK_ACTION (a));
 	a->allow_alpha = allow_alpha;
 	for ( ; ptr != NULL ; ptr = ptr->next)
 		if (GO_IS_TOOL_COMBO_COLOR (ptr->data))

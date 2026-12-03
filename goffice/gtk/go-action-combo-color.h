@@ -24,7 +24,7 @@
 
 G_BEGIN_DECLS
 
-#define GO_TYPE_ACTION_COMBO_COLOR  (go_action_combo_color ())
+#define GO_TYPE_ACTION_COMBO_COLOR  (go_action_combo_color_get_type ())
 #define GO_ACTION_COMBO_COLOR(o)    (G_TYPE_CHECK_INSTANCE_CAST ((o), GO_TYPE_ACTION_COMBO_COLOR, GOActionComboColor))
 #define GO_IS_ACTION_COMBO_COLOR(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GO_TYPE_ACTION_COMBO_COLOR))
 
