@@ -232,7 +232,6 @@ go_combo_box_popup_hide_unconditional (GOComboBox *combo_box)
 
 	do_focus_change (combo_box->priv->toplevel, FALSE);
 	gtk_grab_remove (combo_box->priv->toplevel);
-	gdk_seat_ungrab (gdk_device_get_seat (gtk_get_current_event_device ()));
 
 	pdc = (GObject *)g_object_ref (combo_box->priv->popdown_container);
 	g_signal_emit (combo_box,
@@ -408,7 +407,6 @@ go_combo_popup_tear_off (GOComboBox *combo, gboolean set_position)
 		gtk_widget_hide (combo->priv->toplevel);
 
 		gtk_grab_remove (combo->priv->toplevel);
-		gdk_seat_ungrab (gdk_device_get_seat (gtk_get_current_event_device ()));
 	}
 
 	go_combo_popup_reparent (combo->priv->popup,
