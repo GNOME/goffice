@@ -133,11 +133,38 @@ test1d_shortest (double d)
 }
 
 #ifdef GOFFICE_WITH_LONG_DOUBLE
+/*
+ * Valgrind does not implement the x87 extended format; it computes long
+ * double in plain double precision.  The long double tests cannot pass
+ * there, so skip them.  The double tests do not depend on long double
+ * hardware semantics and are still run.
+ */
+static gboolean
+long_double_is_real (void)
+{
+	volatile long double one = 1;
+	volatile long double tiny = ldexpl (1, -(LDBL_MANT_DIG - 1));
+	volatile long double sum = one + tiny;
+	static gboolean noted = FALSE;
+	gboolean ok = (LDBL_MANT_DIG > DBL_MANT_DIG && sum != one);
+
+	if (!ok && !noted) {
+		noted = TRUE;
+		g_printerr ("long double has no extra precision (valgrind?); "
+			    "skipping long double tests\n");
+	}
+	return ok;
+}
+
 static void
 test1ld (const char *fmt, long double d, const char *expected)
 {
-	GString *res = g_string_new (NULL);
+	GString *res;
 
+	if (!long_double_is_real ())
+		return;
+
+	res = g_string_new (NULL);
 	go_dtoa (res, fmt, d);
 	if (!g_str_equal (res->str, expected)) {
 		g_printerr ("Failed for %La \"%s\" (got \"%s\", expected \"%s\")\n",
@@ -492,6 +519,19 @@ test_shortest_flags (void)
 	test1d ("!010g", INFINITY, "       inf");
 	test1d ("!8g", -INFINITY, "    -inf");
 	test1d ("+!g", INFINITY, "+inf");
+
+	// Without '!' these go through the digit generator, which must not
+	// be fooled into thinking infinity is finite (valgrind's long double
+	// has no range beyond that of double).
+	test1d ("g", INFINITY, "inf");
+	test1d ("G", INFINITY, "INF");
+	test1d ("f", -INFINITY, "-inf");
+	test1d ("e", INFINITY, "inf");
+	test1d ("10e", INFINITY, "       inf");
+	test1d ("-10f", INFINITY, "inf       ");
+	test1d ("+g", INFINITY, "+inf");
+	test1d ("g", (double)NAN, "nan");
+	test1d ("G", (double)NAN, "NAN");
 	{
 		// Not test1d: its sanity check cannot work for NaN
 		GString *res = g_string_new (NULL);
@@ -627,6 +667,114 @@ test_bad_formats (void)
 }
 
 
+/*
+ * Rounding of doubles.  go_dtoa has to round the exact decimal expansion
+ * of the double correctly regardless of how "long double" arithmetic
+ * behaves, since valgrind and some other environments compute it in double
+ * precision.  These are all expected strings that do not depend on libc.
+ */
+static void
+test_double_rounding (void)
+{
+	// Slightly above or below a decimal tie: no tie rule involved
+	test1d (".0f", 2.7, "3");
+	test1d (".0f", 796.5429842800002, "797");
+	test1d (".1f", 796.5429842800002, "796.5");
+	test1d (".3f", 796.5429842800002, "796.543");
+	test1d (".3e", 796.5429842800002, "7.965e+02");
+	test1d (".10e", 796.5429842800002, "7.9654298428e+02");
+	test1d (".2f", 1.005, "1.00");   // 1.00499999999999989...
+	test1d (".2f", 2.675, "2.67");   // 2.67499999999999982...
+	test1d (".1f", 0.15, "0.1");     // 0.1499999999999999944...
+	test1d (".1f", 0.35, "0.3");     // 0.34999999999999997...
+	test1d (".1f", 0.45, "0.5");     // 0.450000000000000011...
+	test1d (".0f", 0.5000000000000001, "1");
+	test1d (".0f", 0.49999999999999994, "0");
+	test1d (".0f", 1.5000000000000002, "2");
+	test1d (".0f", 2.4999999999999996, "2");
+
+	// Rounding up with the previous digit even and odd, and carrying
+	test1d (".1f", 0.96, "1.0");
+	test1d (".1f", 9.96, "10.0");
+	test1d (".2f", 99.995000000000005, "100.00");
+	test1d (".3g", 999.5000000000001, "1e+03");
+	test1d (".3g", 999.4999999999999, "999");
+
+	// Exact ties, even and odd preceding digit, and negatives
+	test1d (".1f", 0.25, "0.2");
+	test1d (".1f", 0.75, "0.8");
+	test1d (".1f", -0.25, "-0.2");
+	test1d (".1f", -0.75, "-0.8");
+	test1d ("^.1f", 0.25, "0.3");
+	test1d ("^.1f", -0.25, "-0.3");
+	test1d (".2f", 0.125, "0.12");
+	test1d (".2f", 0.375, "0.38");
+	test1d (".0f", 1e15 + 0.5, "1000000000000000");
+	test1d (".0f", 1e15 + 1.5, "1000000000000002");
+}
+
+#ifdef __GLIBC__
+/*
+ * Compare with glibc's printf, which is exact for doubles.  Cover random
+ * values, values just next to a decimal tie, and exact binary ties.
+ */
+static void
+test_double_vs_printf (void)
+{
+	static const char * const fmts[] = {
+		".0f", ".1f", ".2f", ".3f", ".5f", ".10f",
+		".0e", ".3e", ".10e", ".1g", ".5g", ".15g", ".17g"
+	};
+	GRand *grand = g_rand_new_with_seed (17);
+	int mismatches = 0;
+
+	for (int i = 0; i < 20000; i++) {
+		double d;
+
+		switch (i % 4) {
+		case 0:
+			d = g_rand_double (grand) * 1000;
+			break;
+		case 1:
+			d = g_rand_int_range (grand, 0, 100000) / 100.0 + 0.005;
+			break;
+		case 2:
+			d = ldexp (g_rand_double (grand),
+				   g_rand_int_range (grand, -60, 60));
+			break;
+		default:
+			d = g_rand_int_range (grand, -1000, 1000) / 8.0;
+			break;
+		}
+
+		for (unsigned f = 0; f < G_N_ELEMENTS (fmts); f++) {
+			GString *res = g_string_new (NULL);
+			char gfmt[20], expected[512];
+
+			// ',' means ASCII decimal point, whatever the locale
+			char *ofmt = g_strconcat (",", fmts[f], NULL);
+			go_dtoa (res, ofmt, d);
+			g_free (ofmt);
+
+			sprintf (gfmt, "%%%s", fmts[f]);
+			g_ascii_formatd (expected, sizeof (expected), gfmt, d);
+			if (strcmp (res->str, expected) != 0) {
+				if (mismatches++ < 10)
+					g_printerr ("Failed for %a \"%s\" "
+						    "(got \"%s\", expected \"%s\")\n",
+						    d, fmts[f], res->str,
+						    expected);
+			}
+			g_string_free (res, TRUE);
+		}
+	}
+	if (mismatches)
+		fail++;
+
+	g_rand_free (grand);
+}
+#endif
+
 int
 main (void)
 {
@@ -640,6 +788,10 @@ main (void)
 	test1d (".17g", ldexp(1, -44), "5.6843418860808015e-14");
 
 	test_ties ();
+	test_double_rounding ();
+#ifdef __GLIBC__
+	test_double_vs_printf ();
+#endif
 	test_hex ();
 	test_shortest_flags ();
 	test_star ();

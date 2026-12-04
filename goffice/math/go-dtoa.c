@@ -169,7 +169,13 @@ static int fmt_fp(FAKE_FILE *f, long double y, int w, int p, int fl, int t)
 		prefix+=6;
 	} else prefix++, pl=0;
 
-	if (!go_finitel(y)) {
+	/*
+	 * Not go_finitel(): isfinite on a long double compares with
+	 * LDBL_MAX, which valgrind cannot represent (it turns into +inf),
+	 * so there infinities would count as finite and the digit loop below
+	 * would run off the end of its buffer.  y-y is zero only for finite y.
+	 */
+	if (((volatile long double)(y - y)) != 0) {
 		const char *s = (t&32)?"inf":"INF";
 		if (y!=y) s=(t&32)?"nan":"NAN";
 		pad(f, ' ', w, 3+pl, fl&~ZERO_PAD);
@@ -189,6 +195,7 @@ static int fmt_fp(FAKE_FILE *f, long double y, int w, int p, int fl, int t)
 		// From from musl commit 24ebbbde ("printf: fix edge case where
 		// hex float precision was not honored"), included.
 		if (p>=0 && p<(LDBL_MANT_DIG-1+3)/4) {
+#ifdef MUSL_ORIGINAL
 			double round = scalbn(1, LDBL_MANT_DIG-1-(p*4));
 			if (*prefix=='-') {
 				y=-y;
@@ -199,6 +206,21 @@ static int fmt_fp(FAKE_FILE *f, long double y, int w, int p, int fl, int t)
 				y+=round;
 				y-=round;
 			}
+#else
+			/*
+			 * musl rounds y to p hex digits by adding and subtracting
+			 * a power of two and letting the FPU round, which needs
+			 * a full LDBL_MANT_DIG mantissa.  Do it explicitly instead.
+			 * y is non-negative and in [1,2) here; the scaling and the
+			 * floor are exact, so ties-to-even is exact too.
+			 */
+			long double s = ldexpl (y, 4 * p);
+			long double fs = floorl (s);
+			long double frac = s - fs;
+			if (frac > 0.5L || (frac == 0.5L && fmodl (fs, 2) != 0))
+				fs += 1;
+			y = ldexpl (fs, -4 * p);
+#endif
 		}
 
 		estr=fmt_u(e2<0 ? -e2 : e2, ebuf);
@@ -285,25 +307,8 @@ static int fmt_fp(FAKE_FILE *f, long double y, int w, int p, int fl, int t)
 		if (x || d+1!=z) {
 #ifdef MUSL_ORIGINAL
 			long double round = CONCAT(0x1p,LDBL_MANT_DIG);
-#else
-			long double round = 2 / LDBL_EPSILON;
-#endif
 			long double small;
-#ifdef MUSL_ORIGINAL
 			if (*d/i & 1) round += 2;
-#else
-			/*
-			 * For ties-away-from-zero, just pretend we have
-			 * an odd digit.
-			 *
-			 * Fix from musl commit 51ab6db4 ("fix float formatting
-			 * of some exact halfway cases"), included.
-			 */
-			if ((fl & FLAG_TIES_AWAY_0) ||
-			    (*d/i & 1) ||
-			    (i == 1000000000 && d > a && (d[-1] & 1)))
-				round += 2;
-#endif
 			if (x<i/2) small=0x0.8p0;
 			else if (x==i/2 && d+1==z) small=0x1.0p0;
 			else small=0x1.8p0;
@@ -311,6 +316,36 @@ static int fmt_fp(FAKE_FILE *f, long double y, int w, int p, int fl, int t)
 			*d -= x;
 			/* Decide whether to round by probing round+small */
 			if (round+small != round) {
+#else
+			/*
+			 * musl decides whether to round up by probing whether
+			 * round+small differs from round in long double
+			 * arithmetic, i.e., by letting the FPU do the rounding.
+			 * That only works if long double really has a 64-bit
+			 * mantissa.  Under valgrind (and anywhere else long double
+			 * is computed in double precision) it gives wrong results
+			 * for double input.  Do the same decision with integers.
+			 *
+			 * x is the part of the digit group below the rounding
+			 * position, so i/2 is exactly one half.  Round up when
+			 * above half, or at half with more non-zero digits to
+			 * follow.  A real tie goes to even, or away from zero if
+			 * requested.
+			 *
+			 * The last term in the tie test is from musl commit
+			 * 51ab6db4 ("fix float formatting of some exact halfway
+			 * cases").
+			 */
+			gboolean odd =
+				(fl & FLAG_TIES_AWAY_0) ||
+				(*d/i & 1) ||
+				(i == 1000000000 && d > a && (d[-1] & 1));
+			gboolean round_up =
+				x > i/2 ||
+				(x == i/2 && (d+1 != z || odd));
+			*d -= x;
+			if (round_up) {
+#endif
 				*d = *d + i;
 				while (*d > 999999999) {
 					*d--=0;
