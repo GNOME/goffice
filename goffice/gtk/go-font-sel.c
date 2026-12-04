@@ -881,6 +881,7 @@ gfs_constructor (GType type,
 	placeholder = go_gtk_builder_get_widget
 		(gfs->gui, "family-picker-placeholder");
 	gfs->family_picker = go_option_menu_new ();
+	gtk_widget_set_name (gfs->family_picker, "font-family-picker");
 	gtk_widget_show_all (gfs->family_picker);
 	go_gtk_widget_replace (placeholder, gfs->family_picker);
 	g_signal_connect (gfs->family_picker,
@@ -893,6 +894,7 @@ gfs_constructor (GType type,
 	placeholder = go_gtk_builder_get_widget
 		(gfs->gui, "face-picker-placeholder");
 	gfs->face_picker = go_option_menu_new ();
+	gtk_widget_set_name (gfs->face_picker, "font-face-picker");
 	g_object_ref_sink (gfs->face_picker);
 	gtk_widget_show_all (gfs->face_picker);
 	go_gtk_widget_replace (placeholder, gfs->face_picker);
