@@ -743,9 +743,16 @@ fmt_shortest_unpadded (GString *dst, FloatValueType *d, int fl, int t, FloatType
 static void
 insert_repeated (GString *dst, size_t pos, char c, size_t n)
 {
-	char *fill = g_strnfill (n, c);
-	g_string_insert_len (dst, pos, fill, n);
-	g_free (fill);
+	size_t oldlen = dst->len;
+
+	g_assert (pos <= oldlen);
+	if (n == 0)
+		return;
+
+	// Grow in place, make a gap, and fill it.
+	g_string_set_size (dst, oldlen + n);
+	memmove (dst->str + pos + n, dst->str + pos, oldlen - pos);
+	memset (dst->str + pos, c, n);
 }
 
 // Format the shortest representation and then apply the '+', '-' and '0'

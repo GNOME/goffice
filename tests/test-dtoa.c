@@ -667,6 +667,37 @@ test_bad_formats (void)
 }
 
 
+// go_dtoa appends.  Padding must be inserted relative to the start of the
+// new text and must leave what was already in the string alone.
+static void
+test_padding_appends (void)
+{
+	static const struct {
+		const char *fmt;
+		double d;
+		const char *expected;
+	} cases[] = {
+		{ "!10g",   1.5, "abc       1.5" },
+		{ "-!10g",  1.5, "abc1.5       " },
+		{ "!010g", -1.5, "abc-0000001.5" },
+		{ "+!010g", 1.5, "abc+0000001.5" },
+		{ "!1g",    1.5, "abc1.5" },
+	};
+
+	for (unsigned ui = 0; ui < G_N_ELEMENTS (cases); ui++) {
+		GString *res = g_string_new ("abc");
+		go_dtoa (res, cases[ui].fmt, cases[ui].d);
+		if (!g_str_equal (res->str, cases[ui].expected)) {
+			g_printerr ("Failed appending \"%s\" to \"abc\" "
+				    "(got \"%s\", expected \"%s\")\n",
+				    cases[ui].fmt, res->str,
+				    cases[ui].expected);
+			fail++;
+		}
+		g_string_free (res, TRUE);
+	}
+}
+
 /*
  * Rounding of doubles.  go_dtoa has to round the exact decimal expansion
  * of the double correctly regardless of how "long double" arithmetic
@@ -788,6 +819,7 @@ main (void)
 	test1d (".17g", ldexp(1, -44), "5.6843418860808015e-14");
 
 	test_ties ();
+	test_padding_appends ();
 	test_double_rounding ();
 #ifdef __GLIBC__
 	test_double_vs_printf ();
