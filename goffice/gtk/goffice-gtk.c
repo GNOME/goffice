@@ -1795,7 +1795,7 @@ go_gtk_url_show (gchar const *url, GdkScreen *screen)
  * This function works as gtk_widget_render_icon_pixbuf() except that it takes
  * an icon name, not a stock id.
  *
- * Returns: (transfer full): A #GdkPixbuf.
+ * Returns: (transfer full) (nullable): A #GdkPixbuf.
  **/
 GdkPixbuf *
 go_gtk_widget_render_icon_pixbuf (GtkWidget   *widget,
