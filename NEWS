@@ -7,6 +7,9 @@ B.S.:
 Danh Doan:
 	* Switch from intltool to gettext.
 
+Jeroen Diederen:
+	* Portability fixes [#80]
+
 Morten:
 	* Decimal64 fixes.
 	* Switch to using C23's D modifier for printf as in "%Dg".
