@@ -11105,12 +11105,13 @@ test_style_auto (void)
 
 	/* Clearing turns everything off, and starts with a new marker */
 	go_marker_set_shape (s->marker.mark, GO_MARKER_CIRCLE);
-	old = s->marker.mark;
+	old = g_object_ref (s->marker.mark);
 	go_style_clear_auto (s);
 	for (i = 0; i < n; i++)
 		g_assert_false (*flags[i]);
 	g_assert_false (go_style_is_auto (s));
 	g_assert_true (s->marker.mark != old);
+	g_object_unref (old);
 	g_assert_cmpint (go_marker_get_shape (s->marker.mark), ==, GO_MARKER_NONE);
 
 	/* Forcing turns everything on, again with a new marker */
