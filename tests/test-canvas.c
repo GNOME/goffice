@@ -197,6 +197,19 @@ group_order_is (GocGroup *group, GocItem **items, unsigned n)
 
 /* ------------------------------------------------------------------------- */
 
+/* Byte offsets for native-endian Cairo ARGB32 pixels. */
+#if G_BYTE_ORDER == G_LITTLE_ENDIAN
+#define PIXEL_B 0
+#define PIXEL_G 1
+#define PIXEL_R 2
+#define PIXEL_A 3
+#else
+#define PIXEL_A 0
+#define PIXEL_R 1
+#define PIXEL_G 2
+#define PIXEL_B 3
+#endif
+
 static unsigned char *
 surface_pixel (cairo_surface_t *surface, int x, int y)
 {
@@ -206,7 +219,7 @@ surface_pixel (cairo_surface_t *surface, int x, int y)
 	cairo_surface_flush (surface);
 	data = cairo_image_surface_get_data (surface);
 	stride = cairo_image_surface_get_stride (surface);
-	/* Little-endian ARGB32 is stored as B, G, R, A.  */
+	/* ARGB32 is stored in native byte order.  */
 	return data + y * stride + 4 * x;
 }
 
@@ -216,12 +229,12 @@ check_pixel (cairo_surface_t *surface, int x, int y,
 {
 	unsigned char *p = surface_pixel (surface, x, y);
 
-	if (abs ((int) p[2] - r) > tol || abs ((int) p[1] - g) > tol ||
-	    abs ((int) p[0] - b) > tol || p[3] < 200) {
+	if (abs ((int) p[PIXEL_R] - r) > tol || abs ((int) p[PIXEL_G] - g) > tol ||
+	    abs ((int) p[PIXEL_B] - b) > tol || p[PIXEL_A] < 200) {
 		g_printerr ("FAIL: %s at (%d,%d)\n"
 			    "    got  rgba %u,%u,%u,%u\n"
 			    "    want near %d,%d,%d\n",
-			    what, x, y, p[2], p[1], p[0], p[3], r, g, b);
+			    what, x, y, p[PIXEL_R], p[PIXEL_G], p[PIXEL_B], p[PIXEL_A], r, g, b);
 		failures++;
 	}
 }
@@ -237,9 +250,9 @@ check_pixel_dark (cairo_surface_t *surface, int x, int y, const char *what)
 {
 	unsigned char *p = surface_pixel (surface, x, y);
 
-	if (p[2] > 100 || p[1] > 100 || p[0] > 100 || p[3] < 200) {
+	if (p[PIXEL_R] > 100 || p[PIXEL_G] > 100 || p[PIXEL_B] > 100 || p[PIXEL_A] < 200) {
 		g_printerr ("FAIL: %s at (%d,%d): rgba %u,%u,%u,%u\n",
-			    what, x, y, p[2], p[1], p[0], p[3]);
+			    what, x, y, p[PIXEL_R], p[PIXEL_G], p[PIXEL_B], p[PIXEL_A]);
 		failures++;
 	}
 }
@@ -253,7 +266,7 @@ dark_column_height (cairo_surface_t *surface, int x, int y0, int y1)
 	for (y = y0; y <= y1; y++) {
 		unsigned char *p = surface_pixel (surface, x, y);
 
-		if (p[2] < 128 && p[1] < 128 && p[0] < 128 && p[3] > 128)
+		if (p[PIXEL_R] < 128 && p[PIXEL_G] < 128 && p[PIXEL_B] < 128 && p[PIXEL_A] > 128)
 			n++;
 	}
 	return n;
@@ -281,7 +294,7 @@ red_bbox (cairo_surface_t *surface, int *x0, int *y0, int *x1, int *y1)
 		for (x = 0; x < width; x++) {
 			unsigned char *p = data + y * stride + 4 * x;
 
-			if ((int) p[2] - (int) p[1] > 30) {
+			if ((int) p[PIXEL_R] - (int) p[PIXEL_G] > 30) {
 				found = TRUE;
 				if (x < *x0) *x0 = x;
 				if (x > *x1) *x1 = x;
