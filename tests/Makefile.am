@@ -1,5 +1,6 @@
 check_PROGRAMS=test-quad test-math test-format test-dtoa test-decimal	\
-	test-classify test-complex test-util test-data test-canvas test-graph constants
+	test-classify test-complex test-util test-data test-canvas test-graph	\
+	test-gtk test-app constants
 if WITH_GTK
 check_PROGRAMS += pie-demo go-demo shapes-demo mf-demo
 endif
@@ -15,10 +16,11 @@ TESTS_ENVIRONMENT = 						\
 	GOFFICE_TEST_BUILDDIR='$(abs_top_builddir)'
 
 TSCRIPTS = t2000-canvas-headless.pl t2001-canvas-xvfb.pl	\
-	t2002-graph-headless.pl t2003-graph-xvfb.pl t8000-multipass.pl
+	t2002-graph-headless.pl t2003-graph-xvfb.pl		\
+	t2004-gtk-headless.pl t2005-gtk-xvfb.pl t8000-multipass.pl
 
 TESTS = test-quad test-math test-format test-dtoa test-decimal	\
-	test-classify test-complex test-util test-data			\
+	test-classify test-complex test-util test-data test-app		\
 	$(TSCRIPTS)
 
 constants_LDADD = $(GOFFICE_PLUGIN_LIBADD)
@@ -56,6 +58,12 @@ test_canvas_SOURCES = test-canvas.c
 
 test_graph_LDADD = $(GOFFICE_PLUGIN_LIBADD)
 test_graph_SOURCES = test-graph.c
+
+test_gtk_LDADD = $(GOFFICE_PLUGIN_LIBADD)
+test_gtk_SOURCES = test-gtk.c
+
+test_app_LDADD = $(GOFFICE_PLUGIN_LIBADD)
+test_app_SOURCES = test-app.c
 
 test_format_LDADD = $(GOFFICE_PLUGIN_LIBADD)
 test_format_SOURCES = test-format.c

@@ -13,6 +13,7 @@
 use strict;
 use lib ($0 =~ m|^(.*/)| ? $1 : ".");
 use GofficeTest;
+use Cwd;
 
 my $cmd = './test-canvas';
 my $valgrind = 0;
@@ -34,6 +35,26 @@ if (!-x $cmd) {
     # relative paths in GofficeTest keep working.
     $0 = "./$base";
     $topsrc = '..';
+}
+
+# Plot plugins come from the source tree (plugin.xml descriptors) and the
+# build tree (modules); in an in-tree build the two coincide.  Automake
+# supplies the directories from the Makefile; fall back on the paths
+# relative to the tests directory.  The graph tooltip test needs them.
+{
+    my $srcdir = exists $ENV{'GOFFICE_TEST_SRCDIR'}
+	? $ENV{'GOFFICE_TEST_SRCDIR'} : $topsrc;
+    my $builddir = exists $ENV{'GOFFICE_TEST_BUILDDIR'}
+	? $ENV{'GOFFICE_TEST_BUILDDIR'} : $top_builddir;
+    my @dirs;
+    my %seen;
+
+    foreach my $d ("$srcdir/plugins", "$builddir/plugins") {
+	my $key = -d $d ? Cwd::abs_path ($d) : $d;
+	next if $seen{$key}++;
+	push @dirs, $d;
+    }
+    $ENV{'GOFFICE_TEST_PLUGIN_DIRS'} = join (':', @dirs);
 }
 
 &start_virtual_display ();

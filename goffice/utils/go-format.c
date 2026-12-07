@@ -7864,7 +7864,7 @@ go_format_odf_style_map (GOFormat const *fmt, int cond_part)
 	g_return_val_if_fail (fmt != NULL, NULL);
 	g_return_val_if_fail (fmt->typ == GO_FMT_COND, NULL);
 
-	if (cond_part > fmt->u.cond.n)
+	if (cond_part < 0 || cond_part >= fmt->u.cond.n)
 		return NULL;
 
 	switch (fmt->u.cond.conditions[cond_part].op) {

@@ -26,3 +26,5 @@ constants
 *.log
 *.trs
 test-util
+test-gtk
+test-app

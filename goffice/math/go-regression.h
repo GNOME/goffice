@@ -93,6 +93,8 @@ GORegressionResult go_logarithmic_fit (double *xs,
 
 typedef GORegressionResult (*GORegressionFunction) (double * x, double * params, double *f);
 
+/* Deprecated: highly dubious and probably does not work.  */
+G_DEPRECATED
 GORegressionResult go_non_linear_regression (GORegressionFunction f,
 					     double **xvals,
 					     double *par,
@@ -181,6 +183,8 @@ GORegressionResult    go_logarithmic_fitl 	(long double *xs,
 
 typedef GORegressionResult (*GORegressionFunctionl) (long double * x, long double * params, long double *f);
 
+/* Deprecated: highly dubious and probably does not work.  */
+G_DEPRECATED
 GORegressionResult    go_non_linear_regressionl	(GORegressionFunctionl f,
 						 long double **xvals,
 						 long double *par,
@@ -272,6 +276,8 @@ GORegressionResult    go_logarithmic_fitD 	(_Decimal64 *xs,
 
 typedef GORegressionResult (*GORegressionFunctionD) (_Decimal64 * x, _Decimal64 * params, _Decimal64 *f);
 
+/* Deprecated: highly dubious and probably does not work.  */
+G_DEPRECATED
 GORegressionResult    go_non_linear_regressionD	(GORegressionFunctionD f,
 						 _Decimal64 **xvals,
 						 _Decimal64 *par,

@@ -1052,7 +1052,7 @@ go_plugin_service_plugin_loader_init (GObject *obj)
 /**
  * go_plugin_service_plugin_loader_generate_type:
  * @service: a #GOPluginServicePluginLoader
- * @ret_error: (out) (nullable): location to store error information
+ * @ret_error: (out) (not optional): location to store error information
  *
  * Loads @service and asks the plugin for the loader #GType.
  *
@@ -1215,7 +1215,7 @@ GSF_CLASS (GOPluginServiceSimple, go_plugin_service_simple,
 /**
  * go_plugin_service_load:
  * @service: #GOPluginService
- * @ret_error: (out) (nullable): location to store error information
+ * @ret_error: (out) (not optional): location to store error information
  *
  * Loads @service if it is not loaded already.
  **/
@@ -1236,7 +1236,7 @@ go_plugin_service_load (GOPluginService *service, GOErrorInfo **ret_error)
 /**
  * go_plugin_service_unload:
  * @service: #GOPluginService
- * @ret_error: (out) (nullable): location to store error information
+ * @ret_error: (out) (not optional): location to store error information
  *
  * Unloads @service if it is loaded.
  **/
@@ -1263,7 +1263,7 @@ go_plugin_service_unload (GOPluginService *service, GOErrorInfo **ret_error)
  * go_plugin_service_new:
  * @plugin: the #GOPlugin offering the service
  * @tree: the XML node describing the service
- * @ret_error: (out) (nullable): location to store error information
+ * @ret_error: (out) (not optional): location to store error information
  *
  * Creates a new service described by @tree.
  *
@@ -1334,7 +1334,8 @@ go_plugin_service_get_id (const GOPluginService *service)
  * go_plugin_service_get_description:
  * @service: #GOPluginService
  *
- * Returns: (transfer none): the description of @service.
+ * Returns: (transfer none): the description of @service.  Services are
+ * required to provide one
  **/
 char const *
 go_plugin_service_get_description (GOPluginService *service)
@@ -1352,7 +1353,7 @@ go_plugin_service_get_description (GOPluginService *service)
  * go_plugin_service_get_plugin:
  * @service: #GOPluginService
  *
- * Returns: (transfer none): the plugin offering @service
+ * Returns: (transfer none): the #GOPlugin offering @service
  **/
 GOPlugin *
 go_plugin_service_get_plugin (GOPluginService *service)
@@ -1366,7 +1367,9 @@ go_plugin_service_get_plugin (GOPluginService *service)
  * go_plugin_service_get_cbs:
  * @service: #GOPluginService
  *
- * Returns: (transfer none): the callbacks for the service
+ * Returns: (transfer none): the callbacks for @service.  The service must
+ * have been loaded; calling this on a service that has not been loaded
+ * emits a critical and returns %NULL
  **/
 gpointer
 go_plugin_service_get_cbs (GOPluginService *service)
@@ -1380,7 +1383,7 @@ go_plugin_service_get_cbs (GOPluginService *service)
 /**
  * go_plugin_service_activate:
  * @service: #GOPluginService
- * @ret_error: (out) (nullable): location to store error information
+ * @ret_error: (out) (not optional): location to store error information
  *
  * Activates @service.
  **/
@@ -1412,7 +1415,7 @@ go_plugin_service_activate (GOPluginService *service, GOErrorInfo **ret_error)
 /**
  * go_plugin_service_deactivate:
  * @service: #GOPluginService
- * @ret_error: (out) (nullable): location to store error information
+ * @ret_error: (out) (not optional): location to store error information
  *
  * Deactivates @service.
  **/

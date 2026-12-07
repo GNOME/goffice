@@ -33,7 +33,13 @@
  * @get_password: retrieves a password.
  * @set_sensitive: sets sensitivity.
  * @progress_set: sets the progress value.
- * @progress_message_set: sets the ptogress message.
+ * @progress_message_set: sets the progress message.
+ *
+ * #GOCmdContext interface.
+ *
+ * The error-reporting callbacks in the nested @error struct are passed
+ * borrowed objects: implementations must not free the #GError, the
+ * #GOErrorInfo, or the error list they receive.
  **/
 
 #define GCC_CLASS(o) (G_TYPE_INSTANCE_GET_INTERFACE ((o), GO_TYPE_CMD_CONTEXT, GOCmdContextClass))
@@ -48,9 +54,16 @@ format_message (GQuark id, char const *message)
 /**
  * go_cmd_context_error:
  * @context: a #GOCmdContext
- * @err: (transfer full): a #GError
+ * @err: (transfer none): a #GError
  *
- * Report @err to @context.
+ * Reports @err to @context.
+ *
+ * Note the unusual ownership of @err: it is borrowed.  Passing a plain
+ * `GError *` often means the callee consumes it, but here the caller
+ * retains ownership and must call g_error_free() itself, while the
+ * implementation must not free @err and must copy the message if it
+ * needs to keep it.  The signature is kept for compatibility with
+ * existing callers and implementations.
  **/
 void
 go_cmd_context_error (GOCmdContext *context, GError *err)

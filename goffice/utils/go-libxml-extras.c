@@ -580,7 +580,7 @@ _go_libxml_extras_shutdown (void)
 
 /**
  * go_xml_in_doc_dispose_on_exit: (skip)
- * @pdoc: location of #GsfXMLInDoc pointer
+ * @pdoc: (inout): location of the #GsfXMLInDoc pointer
  *
  * Registers @pdoc to be freed on exit.
  */

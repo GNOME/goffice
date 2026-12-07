@@ -741,6 +741,25 @@ test_format_value_numbers (void)
 	assert_format_value ("# ?/?", 1.5, "1 1/2");
 	/* Two-digit numerator and denominator fields are space padded.  */
 	assert_format_value ("# ?\?/?\?", 1.5, "1  1/2 ");
+	/* A fraction that rounds to nothing is blanked out entirely.  */
+	assert_format_value ("# ?/?", 0.01, "0    ");
+	/* SI-prefixed numbers pick the matching prefix.  */
+	assert_format_value ("0.00ESI+00\"m\"", 12345., "1.23E+01 km");
+	assert_format_value ("0.00ESI+00\"m\"", 0.00123, "1.23 mm");
+	assert_format_value ("0.00ESI+00\"m\"", 999., "9.99 hm");
+	assert_format_value ("0.00ESI+00\"m\"", 1e9, "1.00 Gm");
+}
+
+static void
+test_format_numeral_shape (void)
+{
+	GString *str = g_string_new (NULL);
+
+	/* Numeral shape 2 is Arabic-Indic, so 12 becomes U+0661 U+0662.  */
+	go_render_general (NULL, str, go_format_measure_strlen,
+			   go_font_metrics_unit, 12, -1, FALSE, 2, 0);
+	g_assert_cmpstr (str->str, ==, "\331\241\331\242");
+	g_string_free (str, TRUE);
 }
 
 static void
@@ -1638,6 +1657,8 @@ static void
 register_format_tests (void)
 {
 	g_test_add_func ("/utils/go-format/general", test_general_format);
+	g_test_add_func ("/utils/go-format/general/numeral-shape",
+			 test_format_numeral_shape);
 	g_test_add_func ("/utils/go-format/general/unicode-minus",
 		test_general_format_unicode_minus);
 

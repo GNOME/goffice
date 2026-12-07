@@ -612,8 +612,10 @@ open_plain_file (char const *path, GError **err)
  * @uri: target uri
  * @err: (out) (optional) (nullable): #GError
  *
- * Try all available methods to open a file or return an error
- * Returns: (transfer full): non-%NULL on success
+ * Tries all available methods to open a file or returns an error.
+ *
+ * Returns: (nullable) (transfer full): the opened #GsfInput, or %NULL
+ * on error
  **/
 GsfInput *
 go_file_open (char const *uri, GError **err)
@@ -664,7 +666,8 @@ go_file_open (char const *uri, GError **err)
  * Creates a file or return an error. If the file already exists, it is
  * replaced.
  *
- * Returns: (transfer full): #GsfOutput for new file.
+ * Returns: (nullable) (transfer full): a #GsfOutput for the new
+ * file, or %NULL on error.
  **/
 GsfOutput *
 go_file_create (char const *uri, GError **err)
@@ -1156,7 +1159,7 @@ go_url_encode (gchar const *uri_fragment, int type)
  * Value in new_uri:  newly allocated string which you should free after
  *                    use, containing (optionally) modified uri.
  *
- * Return Value: %FALSE if the uri has an extension not matching @std_ext
+ * Returns: %FALSE if the URI has an extension not matching @std_ext
  */
 gboolean
 go_url_check_extension (gchar const *uri,

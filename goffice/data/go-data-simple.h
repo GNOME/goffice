@@ -52,7 +52,7 @@ void     go_data_scalar_str_set_str  (GODataScalarStr *str,
 typedef struct _GODataVectorVal GODataVectorVal;
 GType	 go_data_vector_val_get_type (void);
 GOData	*go_data_vector_val_new      (double *val, unsigned n, GDestroyNotify   notify);
-GOData  *go_data_vector_val_new_copy (double *val, unsigned n);
+GOData  *go_data_vector_val_new_copy (double const *val, unsigned n);
 #define GO_TYPE_DATA_VECTOR_STR  (go_data_vector_str_get_type ())
 #define GO_DATA_VECTOR_STR(o)	 (G_TYPE_CHECK_INSTANCE_CAST ((o), GO_TYPE_DATA_VECTOR_STR, GODataVectorStr))
 #define GO_IS_DATA_VECTOR_STR(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GO_TYPE_DATA_VECTOR_STR))

@@ -403,7 +403,7 @@ go_search_replace_verify (GOSearchReplace *sr, gboolean repl, GError **err)
  * Quotes the first character of @s for use in a regular expression and
  * appends it to @target.
  *
- * Returns: a pointer to the next character in @s.
+ * Returns: (transfer none): a pointer to the next character in @s.
  **/
 const char *
 go_regexp_quote1 (GString *target, const char *s)

@@ -408,8 +408,8 @@ go_plugin_read_full_info_if_needed (GOPlugin *plugin)
  * go_plugin_get_textdomain:
  * @plugin: #GOPlugin
  *
- * Returns: plugin's textdomain for use with textdomain(3) and d*gettext(3)
- * 	functions.
+ * Returns: (transfer none): @plugin's textdomain for use with
+ * textdomain(3) and d*gettext(3) functions.
  **/
 gchar const *
 go_plugin_get_textdomain (GOPlugin *plugin)
@@ -461,8 +461,9 @@ static GSF_CLASS (GOPluginTypeModule, go_plugin_type_module,
  * go_plugin_get_type_module:
  * @plugin: #GOPlugin
  *
- * Returns: (transfer none): the GTypeModule associated with the plugin
- * creating it if necessary.
+ * Returns: (transfer none) (nullable): the #GTypeModule associated with
+ * the plugin, creating it if necessary.  The module is created only for
+ * active plugins, so %NULL is returned when @plugin is not active.
  **/
 GTypeModule *
 go_plugin_get_type_module (GOPlugin *plugin)
@@ -481,8 +482,9 @@ go_plugin_get_type_module (GOPlugin *plugin)
  * go_plugin_get_dir_name:
  * @plugin: #GOPlugin
  *
- * Returns: the name of the directory in which @plugin is located.
- * 	Returned string is != NULL and stays valid during @plugin's lifetime.
+ * Returns: (transfer none): the name of the directory in which @plugin
+ * is located.  The returned string is not %NULL and stays valid during
+ * @plugin's lifetime.
  **/
 gchar const *
 go_plugin_get_dir_name (GOPlugin *plugin)
@@ -496,9 +498,9 @@ go_plugin_get_dir_name (GOPlugin *plugin)
  * go_plugin_get_id:
  * @plugin: #GOPlugin
  *
- * Returns: the ID of @plugin (unique string used for identification of
- * 	plugin).  Returned string is != NULL and stays valid during @plugin's
- * 	lifetime.
+ * Returns: (transfer none): the ID of @plugin (unique string used for
+ * identification of the plugin).  The returned string is not %NULL and
+ * stays valid during @plugin's lifetime.
  **/
 gchar const *
 go_plugin_get_id (GOPlugin *plugin)
@@ -512,9 +514,10 @@ go_plugin_get_id (GOPlugin *plugin)
  * go_plugin_get_name:
  * @plugin: #GOPlugin
  *
- * Returns: textual name of @plugin. If the real name is not available
- * 	for some reason, automatically generated string will be returned.
- * 	Returned string is != NULL and stays valid during @plugin's lifetime.
+ * Returns: (transfer none): the textual name of @plugin.  If the real
+ * name is not available for some reason, an automatically generated
+ * string is returned.  The returned string is not %NULL and stays valid
+ * during @plugin's lifetime.
  **/
 gchar const *
 go_plugin_get_name (GOPlugin *plugin)
@@ -531,8 +534,9 @@ go_plugin_get_name (GOPlugin *plugin)
  * go_plugin_get_description:
  * @plugin: #GOPlugin
  *
- * Returns: textual description of @plugin or %NULL if description is not
- * 	available.  Returned string stays valid during @plugin's lifetime.
+ * Returns: (transfer none) (nullable): the textual description of
+ * @plugin, or %NULL if it is not available.  The returned string stays
+ * valid during @plugin's lifetime.
  **/
 gchar const *
 go_plugin_get_description (GOPlugin *plugin)
@@ -955,7 +959,7 @@ plugin_get_loader_if_needed (GOPlugin *plugin, GOErrorInfo **ret_error)
 /**
  * go_plugin_activate:
  * @plugin: #GOPlugin
- * @ret_error: Pointer used to report errors
+ * @ret_error: (out) (not optional): location to store error information
  *
  * Activates @plugin together with all its dependencies.
  * In case of error the plugin won't be activated and detailed error
@@ -1048,7 +1052,7 @@ go_plugin_activate (GOPlugin *plugin, GOErrorInfo **ret_error)
 /**
  * go_plugin_deactivate:
  * @plugin: #GOPlugin
- * @ret_error: Pointer used to report errors
+ * @ret_error: (out) (not optional): location to store error information
  *
  * Dectivates @plugin. Its dependencies will NOT be automatically
  * deactivated.
@@ -1206,7 +1210,7 @@ go_plugin_load_base (GOPlugin *plugin, GOErrorInfo **ret_error)
  * go_plugin_load_service:
  * @plugin: #GOPlugin
  * @service: Plugin service
- * @ret_error: Pointer used to report errors
+ * @ret_error: (out) (not optional): location to store error information
  *
  * Loads base part of the plugin if it is not loaded and then loads given
  * plugin service (prepares necessary part of the plugin for direct use).
@@ -1230,7 +1234,7 @@ go_plugin_load_service (GOPlugin *plugin, GOPluginService *service, GOErrorInfo 
  * go_plugin_unload_service:
  * @plugin: #GOPlugin
  * @service: Plugin service
- * @ret_error: Pointer used to report errors
+ * @ret_error: (out) (not optional): location to store error information
  *
  * ...
  * This function is intended for use by GOPluginService objects.
@@ -1286,8 +1290,8 @@ go_plugin_use_unref (GOPlugin *plugin)
  * go_plugin_get_dependencies_ids:
  * @plugin: #GOPlugin
  *
- * Returns: (element-type utf8) (transfer full): the list of identifiers of
- * plugins that @plugin depends on.
+ * Returns: (nullable) (element-type utf8) (transfer full): the identifiers
+ * of the plugins that @plugin depends on, or %NULL if there is none.
  * 	All these plugins will be automatically activated before activating the
  * 	@plugin itself.
  **/
@@ -1307,8 +1311,9 @@ go_plugin_get_dependencies_ids (GOPlugin *plugin)
  * go_plugin_get_services:
  * @plugin: #GOPlugin
  *
- * Returns: (element-type GOPluginService) (transfer none): A list of services.
- * The list must not be freed or changed.
+ * Returns: (nullable) (element-type GOPluginService) (transfer none): the
+ * services offered by @plugin, or %NULL.  The list must not be freed or
+ * changed.
  **/
 GSList *
 go_plugin_get_services (GOPlugin *plugin)
@@ -1322,7 +1327,8 @@ go_plugin_get_services (GOPlugin *plugin)
  * go_plugin_get_loader:
  * @plugin: #GOPlugin
  *
- * Returns: (transfer none): The loader.
+ * Returns: (transfer none) (nullable): the loader for @plugin, or %NULL
+ * if the plugin's base has not been loaded.
  **/
 GOPluginLoader *
 go_plugin_get_loader (GOPlugin *plugin)
@@ -1478,7 +1484,7 @@ go_plugin_list_read_for_all_dirs (GOErrorInfo **ret_error)
 /**
  * go_plugin_db_activate_plugin_list:
  * @plugins: (element-type GOPlugin): The list of plugins
- * @ret_error: (out): Pointer used to report errors
+ * @ret_error: (out) (not optional): location to store error information
  *
  * Activates all plugins in the list. If some of the plugins cannot be
  * activated, the function reports this via @ret_error (errors don't
@@ -1513,7 +1519,7 @@ go_plugin_db_activate_plugin_list (GSList *plugins, GOErrorInfo **ret_error)
 /**
  * go_plugin_db_deactivate_plugin_list:
  * @plugins: (element-type GOPlugin): The list of plugins
- * @ret_error: Pointer used to report errors
+ * @ret_error: (out) (not optional): location to store error information
  *
  * Deactivates all plugins in the list. If some of the plugins cannot be
  * deactivated, the function reports this via @ret_error (errors don't
@@ -1580,7 +1586,8 @@ go_plugins_get_available_plugins (void)
  * go_plugins_get_active_plugins:
  *
  * Returns: (element-type utf8) (transfer container): the list of active
- * plugins names.
+ * plugin names.  The list must be freed with g_slist_free(); the strings
+ * themselves belong to the plugins.
  **/
 GSList *
 go_plugins_get_active_plugins (void)
@@ -1598,12 +1605,12 @@ go_plugins_get_active_plugins (void)
 
 /**
  * go_plugins_get_plugin_by_id:
- * @plugin_id: String containing plugin ID
+ * @plugin_id: a plugin ID
  *
- * Returns: (transfer none): GOPlugin object for plugin with ID equal to @plugin_id or %NULL
- * 	if there's no plugin available with given id.  Function returns
- * 	"borrowed" reference, use g_object_ref if you want to be sure that
- * 	plugin won't disappear.
+ * Returns: (transfer none) (nullable): the #GOPlugin with ID
+ * @plugin_id, or %NULL if there is no available plugin with that ID.
+ * The returned reference is borrowed; use g_object_ref() if you need
+ * to keep the plugin alive.
  */
 GOPlugin *
 go_plugins_get_plugin_by_id (gchar const *plugin_id)
@@ -1656,9 +1663,9 @@ ghf_set_state_old_unused (G_GNUC_UNUSED gpointer key, gpointer value, G_GNUC_UNU
 
 /**
  * go_plugins_rescan:
- * @ret_error: Pointer used to report errors
- * @ret_new_plugins: (element-type GOPlugin): Optional pointer to return list
- * of new plugins
+ * @ret_error: (out) (not optional): location to store error information
+ * @ret_new_plugins: (out) (element-type GOPlugin) (transfer container) (nullable):
+ * location to store the list of new plugins, or %NULL
  *
  *
  */
@@ -1790,14 +1797,17 @@ go_plugins_set_dirs (GSList *plugin_dirs)
 /**
  * go_plugins_init:
  * @context: (nullable): #GOCmdContext used to report errors
- * @known_states: (nullable) (element-type utf8): A list of known states (defined how ?)
- * @active_plugins: (nullable) (element-type utf8): A list of active plugins
- * @plugin_dirs: (nullable) (element-type utf8): a list of directories to search for plugins
+ * @known_states: (nullable) (element-type utf8) (transfer none): A list of known states (defined how ?)
+ * @active_plugins: (nullable) (element-type utf8) (transfer none): A list of active plugins
+ * @plugin_dirs: (nullable) (element-type utf8) (transfer full): Additional
+ *    directories to search for plugins.  The list nodes and the strings are
+ *    consumed; directories still in use are freed by go_plugins_shutdown().
  * @activate_new_plugins: activate plugins we have no seen before.
  * @default_loader_type: importer to use by default.
  *
  * Initializes the plugin subsystem. Might be called several times to add
- * new plugins.
+ * new plugins.  @known_states and @active_plugins are read but not
+ * modified; the caller keeps ownership of both lists.
  **/
 void
 go_plugins_init (GOCmdContext *context,

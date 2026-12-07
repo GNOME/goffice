@@ -317,7 +317,7 @@ go_direction_get_type (void)
  * go_direction_get_name:
  * @d: #GODirection
  *
- * Returns: the translated name of @d.
+ * Returns: (transfer none): the translated name of @d.
  **/
 char const *
 go_direction_get_name (GODirection d)

@@ -158,6 +158,25 @@ test_vector_val (void)
 	g_assert_nonnull (cached);
 	g_assert_cmpfloat (cached[2], ==, 4);
 
+	{
+		char *str = go_data_get_vector_string (data, 1);
+
+		g_assert_cmpstr (str, ==, "2");
+		g_free (str);
+	}
+	{
+		/* eq is identity of the array plus the length.  */
+		GOData *shared1 = go_data_vector_val_new (values, G_N_ELEMENTS (values), NULL);
+		GOData *shared2 = go_data_vector_val_new (values, G_N_ELEMENTS (values), NULL);
+
+		g_assert_true (go_data_eq (shared1, shared2));
+		g_assert_false (go_data_eq (data, shared1));
+		g_object_unref (shared2);
+		g_object_unref (shared1);
+	}
+	g_assert_null (go_data_preferred_fmt (data));
+	g_assert_null (go_data_date_conv (data));
+
 	g_object_unref (data);
 }
 
@@ -585,6 +604,194 @@ test_legacy_unserialize (void)
 	g_object_unref (vector);
 }
 
+/* A GOData subclass without a dup method, so that go_data_dup() has to
+ * use the go_data_dup_real() serialize/unserialize fallback.  */
+typedef struct {
+	GOData base;
+	double value;
+} TestData;
+
+typedef GODataClass TestDataClass;
+
+static void test_data_class_init (TestDataClass *klass);
+static void test_data_init (TestData *data);
+GType test_data_get_type (void);
+G_DEFINE_TYPE (TestData, test_data, GO_TYPE_DATA)
+
+static char *
+test_data_serialize (GOData const *data, G_GNUC_UNUSED gpointer user)
+{
+	return g_strdup_printf ("%.17g", ((TestData const *) data)->value);
+}
+
+static gboolean
+test_data_unserialize (GOData *data, char const *str,
+		       G_GNUC_UNUSED gpointer user)
+{
+	((TestData *) data)->value = g_strtod (str, NULL);
+	go_data_emit_changed (data);
+	return TRUE;
+}
+
+static void
+test_data_class_init (TestDataClass *klass)
+{
+	GODataClass *data_klass = (GODataClass *) klass;
+
+	data_klass->serialize = test_data_serialize;
+	data_klass->unserialize = test_data_unserialize;
+	/* No dup: the inherited go_data_dup_real() must be used.  */
+}
+
+static void
+test_data_init (G_GNUC_UNUSED TestData *data)
+{
+}
+
+static void
+test_dup_fallback (void)
+{
+	TestData *data = g_object_new (test_data_get_type (), NULL);
+	GOData *copy;
+
+	data->value = 4.5;
+	copy = go_data_dup (GO_DATA (data));
+	g_assert_nonnull (copy);
+	g_assert_true (GO_IS_DATA (copy));
+	g_assert_cmpfloat (((TestData *) copy)->value, ==, 4.5);
+
+	g_object_unref (copy);
+	g_object_unref (data);
+}
+
+static void
+test_scalar_new_and_bounds (void)
+{
+	GOData *val = go_data_scalar_val_new (3.25);
+	GOData *str = go_data_scalar_str_new (g_strdup ("owned"), TRUE);
+	double min = 0., max = 0.;
+
+	/* go_data_get_bounds on a scalar uses the default scalar method.  */
+	go_data_get_bounds (val, &min, &max);
+	g_assert_cmpfloat (min, ==, 3.25);
+	g_assert_cmpfloat (max, ==, 3.25);
+
+	/* The string takes ownership of the passed pointer.  */
+	g_assert_cmpstr (go_data_scalar_get_str (GO_DATA_SCALAR (str)), ==, "owned");
+
+	/* No simple data class implements is_valid.  */
+	g_assert_false (go_data_is_valid (val));
+	g_assert_false (go_data_is_valid (str));
+
+	g_object_unref (str);
+	g_object_unref (val);
+}
+
+static void
+test_vector_str_new_and_dup (void)
+{
+	static char const * const shared[] = { "1.5", "2.5" };
+	char **strings = g_new0 (char *, 3);
+	GOData *borrowed, *vec, *dup_borrowed, *dup_vec;
+	double *values;
+	char *value;
+
+	strings[0] = g_strdup ("1.5");
+	strings[1] = g_strdup ("2.5");
+
+	borrowed = go_data_vector_str_new (shared, 2, NULL);
+	vec = go_data_vector_str_new ((char const * const *) strings, 2,
+				      (GDestroyNotify) g_strfreev);
+	g_assert_true (GO_IS_DATA_VECTOR_STR (vec));
+	g_assert_cmpuint (go_data_get_vector_size (vec), ==, 2);
+
+	/* Loading the numeric values parses the strings lazily.  */
+	values = go_data_get_values (vec);
+	g_assert_nonnull (values);
+	g_assert_cmpfloat (values[0], ==, 1.5);
+	g_assert_cmpfloat (values[1], ==, 2.5);
+
+	/* A borrowed array is shared by the duplicate; an owned one is
+	 * deep copied, which also makes the identity-based eq fail.  */
+	dup_borrowed = go_data_dup (borrowed);
+	dup_vec = go_data_dup (vec);
+	g_assert_nonnull (dup_borrowed);
+	g_assert_nonnull (dup_vec);
+	g_assert_true (go_data_eq (borrowed, dup_borrowed));
+	g_assert_false (go_data_eq (vec, dup_vec));
+	value = go_data_get_vector_string (dup_vec, 0);
+	g_assert_cmpstr (value, ==, "1.5");
+	g_free (value);
+
+	g_object_unref (dup_vec);
+	g_object_unref (dup_borrowed);
+	g_object_unref (vec);
+	g_object_unref (borrowed);
+}
+
+static void
+test_vector_str_translation_domain (void)
+{
+	char const *strings[] = { "hello", "world" };
+	GOData *data = go_data_vector_str_new_copy (strings, 2);
+	char *value;
+
+	/* A missing domain leaves the message id untouched, but goes through
+	 * the dgettext-based translate function.  */
+	go_data_vector_str_set_translation_domain (GO_DATA_VECTOR_STR (data),
+						   "goffice-test-domain");
+	value = go_data_get_vector_string (data, 0);
+	g_assert_cmpstr (value, ==, "hello");
+	g_free (value);
+
+	g_object_unref (data);
+}
+
+static void
+test_vector_variation (void)
+{
+	double increasing[] = { 1., 2., 4. };
+	double decreasing[] = { 4., 2., 1. };
+	double flat[] = { 2., 2., 2. };
+	GOData *inc = go_data_vector_val_new_copy (increasing, 3);
+	GOData *dec = go_data_vector_val_new_copy (decreasing, 3);
+	GOData *same = go_data_vector_val_new_copy (flat, 3);
+
+	g_assert_true (go_data_vector_increasing (GO_DATA_VECTOR (inc)));
+	g_assert_false (go_data_vector_increasing (GO_DATA_VECTOR (dec)));
+	g_assert_true (go_data_vector_decreasing (GO_DATA_VECTOR (dec)));
+	g_assert_false (go_data_vector_decreasing (GO_DATA_VECTOR (inc)));
+	g_assert_true (go_data_vector_vary_uniformly (GO_DATA_VECTOR (inc)));
+	g_assert_true (go_data_vector_vary_uniformly (GO_DATA_VECTOR (dec)));
+	g_assert_false (go_data_vector_vary_uniformly (GO_DATA_VECTOR (same)));
+
+	g_object_unref (same);
+	g_object_unref (dec);
+	g_object_unref (inc);
+}
+
+static void
+test_matrix_rows_columns_and_eq (void)
+{
+	double values[] = { 1, 2, 3, 4, 5, 6 };
+	GOData *a = go_data_matrix_val_new (values, 2, 3, NULL);
+	GOData *b = go_data_matrix_val_new (values, 2, 3, NULL);
+	GOData *c = go_data_matrix_val_new (values, 3, 2, NULL);
+
+	g_assert_cmpint (go_data_matrix_get_rows (GO_DATA_MATRIX (a)), ==, 2);
+	g_assert_cmpint (go_data_matrix_get_columns (GO_DATA_MATRIX (a)), ==, 3);
+	g_assert_cmpint (go_data_matrix_get_rows (NULL), ==, 0);
+	g_assert_cmpint (go_data_matrix_get_columns (NULL), ==, 0);
+
+	/* eq is identity of the array plus the size.  */
+	g_assert_true (go_data_eq (a, b));
+	g_assert_false (go_data_eq (a, c));
+
+	g_object_unref (c);
+	g_object_unref (b);
+	g_object_unref (a);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -617,6 +824,15 @@ main (int argc, char **argv)
 	g_test_add_func ("/data/vector/str-translate-notify",
 			 test_vector_str_translate_notify);
 	g_test_add_func ("/data/legacy-unserialize", test_legacy_unserialize);
+	g_test_add_func ("/data/dup-fallback", test_dup_fallback);
+	g_test_add_func ("/data/scalar/new-and-bounds", test_scalar_new_and_bounds);
+	g_test_add_func ("/data/vector/str-new-and-dup",
+			 test_vector_str_new_and_dup);
+	g_test_add_func ("/data/vector/str-translation-domain",
+			 test_vector_str_translation_domain);
+	g_test_add_func ("/data/vector/variation", test_vector_variation);
+	g_test_add_func ("/data/matrix/rows-columns-eq",
+			 test_matrix_rows_columns_and_eq);
 
 	int res = g_test_run ();
 	libgoffice_shutdown ();

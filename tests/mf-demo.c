@@ -72,6 +72,10 @@ open_file (char const *filename, GtkWidget *nbook)
 
 	canvas = GOC_CANVAS (go_emf_get_canvas (GO_EMF (image)));
 	g_object_unref (image);
+	/* go_emf_get_canvas() returns a fully owned reference.  A container
+	 * does not take over a non-floating reference, so release ours when
+	 * the canvas is destroyed. */
+	g_signal_connect_swapped (canvas, "destroy", G_CALLBACK (g_object_unref), canvas);
 	g_signal_connect_swapped (canvas, "button-press-event", G_CALLBACK (my_test), canvas);
 
 	window = gtk_scrolled_window_new (NULL, NULL);

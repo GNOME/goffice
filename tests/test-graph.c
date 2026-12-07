@@ -46,6 +46,7 @@
 #include <goffice/graph/gog-series-impl.h>
 #include <goffice/graph/gog-trend-line.h>
 #include <goffice/data/go-data-simple.h>
+#include <goffice/math/go-distribution.h>
 
 #ifdef GOFFICE_WITH_GTK
 #include <goffice/graph/gog-guru.h>
@@ -295,10 +296,10 @@ plot_add_xy_series (GogPlot *plot, double const *x, double const *y,
 	if (series == NULL)
 		return NULL;
 	gog_dataset_set_dim (GOG_DATASET (series), 0,
-			     go_data_vector_val_new_copy ((double *) x, n),
+			     go_data_vector_val_new_copy (x, n),
 			     NULL);
 	gog_dataset_set_dim (GOG_DATASET (series), 1,
-			     go_data_vector_val_new_copy ((double *) y, n),
+			     go_data_vector_val_new_copy (y, n),
 			     NULL);
 
 	/* Series caches (e.g. num_elements) are filled by the update
@@ -1385,8 +1386,15 @@ make_dim_data (GogSeriesDimDesc const *dim, unsigned n)
 	double *v;
 	unsigned i;
 
-	if (dim->val_type == GOG_DIM_MATRIX)
-		return NULL;
+	if (dim->val_type == GOG_DIM_MATRIX) {
+		unsigned r, c;
+
+		v = g_new (double, n * n);
+		for (r = 0; r < n; r++)
+			for (c = 0; c < n; c++)
+				v[r * n + c] = 1. + r + c + (r * c) % 3;
+		return go_data_matrix_val_new (v, n, n, g_free);
+	}
 	if (dim->ms_type == GOG_MS_DIM_LABELS) {
 		char const *strs[5] = { "a", "b", "c", "d", "e" };
 		return go_data_vector_str_new_copy (strs, MIN (n, 5));
@@ -4075,6 +4083,924 @@ test_tool_move_object_offset (void)
 	g_object_unref (graph);
 }
 
+/* ------------------------------------------------------------------------- */
+
+/* Every registered trend line engine must update from series data and
+ * render; regression curves must report an equation and bounds.  The
+ * smoothing and log-fit plugins are only reached through this sweep.
+ * The engines are run in a child process: loading one on demand adds a
+ * plugin reference that lives until libgoffice_shutdown(), which would
+ * defeat the shutdown regression test that runs at the end.  */
+static void
+test_trend_line_engines (void)
+{
+	GHashTableIter iter;
+	gpointer key, value;
+	unsigned n_engines = 0, n_curves = 0;
+
+	if (!have_plugins) {
+		skip ("trend line engine sweep (no plugins)");
+		return;
+	}
+
+	/* The child runs the actual sweep (main() sets the environment).  */
+	if (g_getenv ("GOFFICE_TEST_TREND_CHILD") == NULL) {
+		gchar *argv[3];
+		gint status = 0;
+		GError *error = NULL;
+
+		argv[0] = (gchar *) g_get_prgname ();
+		argv[1] = (gchar *) "--trend-line-sweep";
+		argv[2] = NULL;
+		if (!g_spawn_sync (NULL, argv, NULL, G_SPAWN_DEFAULT,
+				   NULL, NULL, NULL, NULL, &status, &error)) {
+			check (FALSE, "trend line sweep child starts");
+			g_error_free (error);
+			return;
+		}
+		check (g_spawn_check_wait_status (status, NULL),
+		       "trend line engine sweep child succeeds");
+		return;
+	}
+
+	g_hash_table_iter_init (&iter, (GHashTable *) gog_trend_line_types ());
+	while (g_hash_table_iter_next (&iter, &key, &value)) {
+		GogTrendLineType *type = value;
+		GogGraph *graph = new_graph (300., 200.);
+		GogChart *chart = graph_add_chart (graph);
+		GogPlot *plot = chart_add_plot (chart, "XY", "XY Lines");
+		GogSeries *series;
+		GogTrendLine *tl;
+		cairo_surface_t *surface;
+		gboolean rendered = FALSE;
+		char *msg;
+
+		if (plot == NULL) {
+			g_object_unref (graph);
+			continue;
+		}
+		series = plot_add_xy_series (plot,
+					     (double const[]) { 1., 2., 3., 4., 5., 6. },
+					     (double const[]) { 2., 3., 5., 4., 6., 7. },
+					     6);
+		if (series == NULL) {
+			g_object_unref (graph);
+			continue;
+		}
+		tl = gog_trend_line_new_by_name (type->engine);
+		msg = g_strdup_printf ("trend line engine '%s' exists",
+				       type->engine);
+		check (tl != NULL, msg);
+		g_free (msg);
+		if (tl == NULL) {
+			g_object_unref (graph);
+			continue;
+		}
+		CHECK (gog_object_add_by_name2 (GOG_OBJECT (series), "Trend line",
+						GOG_OBJECT (tl)) != NULL);
+		if (GOG_IS_REG_CURVE (tl)) {
+			GogObject *eqn = gog_object_add_by_name2 (
+				GOG_OBJECT (tl), "Equation", NULL);
+
+			CHECK (eqn != NULL);
+			if (eqn != NULL) {
+				char *eqn_str = gog_text_get_str (GOG_TEXT (eqn));
+				gboolean show_eq = FALSE, show_r2 = FALSE;
+
+				check (eqn_str != NULL && *eqn_str != 0,
+				       "the regression equation object has text");
+				g_free (eqn_str);
+				g_object_get (eqn, "show-eq", &show_eq,
+					      "show-r2", &show_r2, NULL);
+				CHECK (show_eq && show_r2);
+				g_object_set (eqn, "show-eq", FALSE, NULL);
+				g_object_get (eqn, "show-eq", &show_eq, NULL);
+				CHECK (!show_eq);
+			}
+		}
+		gog_object_request_update (GOG_OBJECT (series));
+		gog_object_update (GOG_OBJECT (series));
+
+		surface = render_graph (graph, 300., 200., &rendered);
+		msg = g_strdup_printf ("graph with trend line '%s' renders",
+				       type->engine);
+		check (rendered, msg);
+		g_free (msg);
+		cairo_surface_destroy (surface);
+
+		if (GOG_IS_REG_CURVE (tl)) {
+			char const *eqn = gog_reg_curve_get_equation (GOG_REG_CURVE (tl));
+			double xmin = 0., xmax = 0., r2;
+
+			gog_reg_curve_get_bounds (GOG_REG_CURVE (tl), &xmin, &xmax);
+			r2 = gog_reg_curve_get_R2 (GOG_REG_CURVE (tl));
+			msg = g_strdup_printf ("regression '%s' reports an equation",
+					       type->engine);
+			check (eqn != NULL && *eqn != 0, msg);
+			g_free (msg);
+			CHECK (xmin <= xmax);
+			(void) r2;
+			n_curves++;
+		}
+		n_engines++;
+		g_object_unref (graph);
+	}
+	check (n_engines >= 6, "several trend line engines were swept");
+	check (n_curves >= 4, "several regression curves were swept");
+}
+
+/* Axis and axis-map accessors that the editors and plugins use.  */
+static void
+test_axis_api_extras (void)
+{
+	GogGraph *graph = new_graph (200., 100.);
+	GogChart *chart = graph_add_chart (graph);
+	GogPlot *plot = chart_add_plot (chart, "XY", "XY Lines");
+	GogAxis *axis = plot != NULL ? gog_plot_get_axis (plot, GOG_AXIS_X) : NULL;
+	GogAxisMap *map;
+	GOFormat *fmt;
+	GogAxisPolarUnit unit;
+	GogAxisTick *ticks = NULL;
+	double start, stop;
+
+	if (axis == NULL) {
+		skip ("axis api extras (no XY plot)");
+		g_object_unref (graph);
+		return;
+	}
+
+	gog_axis_set_bounds (axis, 0., 10.);
+	gog_axis_set_extents (axis, -1., 11.);
+	CHECK (gog_axis_get_bounds (axis, &start, &stop));
+	check_near (start, -1., 1e-9, "axis extents start");
+	check_near (stop, 11., 1e-9, "axis extents stop");
+
+	map = gog_axis_map_new (axis, 0., 100.);
+	CHECK (map != NULL);
+	CHECK (!gog_axis_map_is_discrete (map));
+	CHECK (!gog_axis_map_is_inverted (map));
+	CHECK (gog_axis_map_is_valid (map));
+	gog_axis_map_get_real_extents (map, &start, &stop);
+	CHECK (start <= -1. && stop >= 11.);
+	CHECK (gog_axis_map_derivative_to_view (map, 5.) > 0.);
+	gog_axis_map_free (map);
+
+	unit = gog_axis_get_polar_unit (axis);
+	gog_axis_set_polar_unit (axis, GOG_AXIS_POLAR_UNIT_RADIANS);
+	CHECK (gog_axis_get_polar_unit (axis) == GOG_AXIS_POLAR_UNIT_RADIANS);
+	gog_axis_set_polar_unit (axis, unit);
+
+	CHECK (gog_axis_get_major_ticks_distance (axis) > 0.);
+	gog_axis_is_center_on_ticks (axis);
+	fmt = gog_axis_get_format (axis);
+	(void) fmt;
+	CHECK (gog_axis_get_labels (axis, NULL) == NULL);
+	CHECK (gog_axis_get_ticks (axis, &ticks) > 0 && ticks != NULL);
+
+	/* A discrete axis with labels exercises the label lookup.  A fresh
+	 * graph avoids mixing in the continuous XY axis above.  */
+	{
+		GogGraph *dgraph = new_graph (200., 100.);
+		GogChart *dchart = graph_add_chart (dgraph);
+		GogPlot *col = chart_add_plot (dchart, "Column", "Adjacent Columns");
+
+		if (col != NULL) {
+			char const *labels[] = { "a", "b", "c" };
+			GogSeries *series = gog_plot_new_series (col);
+			GogAxisMap *dmap;
+
+			gog_series_set_dim (series, 0,
+					    go_data_vector_str_new_copy (labels, 3),
+					    NULL);
+			gog_series_set_dim (series, 1,
+					    go_data_vector_val_new_copy (
+						    (double[]) { 1., 2., 3. }, 3),
+					    NULL);
+			gog_object_request_update (GOG_OBJECT (series));
+			gog_object_update (GOG_OBJECT (series));
+			{
+				gboolean ok = FALSE;
+				cairo_surface_t *surface =
+					render_graph (dgraph, 200., 100., &ok);
+
+				cairo_surface_destroy (surface);
+			}
+			CHECK (gog_axis_get_labels (gog_plot_get_axis (col, GOG_AXIS_X),
+						    NULL) != NULL);
+			dmap = gog_axis_map_new (gog_plot_get_axis (col, GOG_AXIS_X),
+						 0., 100.);
+			CHECK (gog_axis_map_is_discrete (dmap));
+			gog_axis_map_free (dmap);
+		}
+		g_object_unref (dgraph);
+	}
+
+	g_object_unref (graph);
+}
+
+/* Chart/plot/view accessors used by the editors and the canvas item.  */
+static void
+count_chart_elem (G_GNUC_UNUSED unsigned i, G_GNUC_UNUSED gpointer style,
+		  G_GNUC_UNUSED char const *name, G_GNUC_UNUSED PangoAttrList *l,
+		  gpointer data)
+{
+	(*(unsigned *) data)++;
+}
+
+static void
+test_chart_plot_view_api (void)
+{
+	GogGraph *graph = new_graph (300., 200.);
+	GogChart *chart = graph_add_chart (graph);
+	GogPlot *plot = chart_add_plot (chart, "Column", "Stacked Columns");
+	GogSeries *series;
+	GSList *plots;
+	GogView *view, *child = NULL;
+	GogViewAllocation area = { 10., 20., 200., 100. };
+	GogViewAllocation got;
+	GogObject *obj = NULL;
+	GogTool *tool = NULL;
+	char *tip;
+	unsigned full = 0, visible = 0, elems = 0;
+
+	if (plot == NULL) {
+		skip ("chart/plot/view api (no Column plot)");
+		g_object_unref (graph);
+		return;
+	}
+	series = plot_add_xy_series (plot,
+				     (double const[]) { 1., 2., 3. },
+				     (double const[]) { 10., 20., 30. }, 3);
+	CHECK (series != NULL);
+	gog_object_request_update (GOG_OBJECT (plot));
+	gog_object_update (GOG_OBJECT (plot));
+
+	CHECK (!gog_chart_get_plot_area (chart, &got));
+	gog_chart_set_plot_area (chart, &area);
+	CHECK (gog_chart_get_plot_area (chart, &got));
+	CHECK (got.x == area.x && got.y == area.y &&
+	       got.w == area.w && got.h == area.h);
+
+	if (series != NULL) {
+		GSList const *slist = gog_plot_get_series (plot);
+
+		CHECK (slist != NULL && slist->data == series);
+		CHECK (go_finite (gog_plot_get_percent_value (plot, 0, 1)));
+		CHECK (gog_series_get_element (series, 0) == NULL);
+		gog_series_set_name (series, GO_DATA_SCALAR (
+					     go_data_scalar_str_new_copy ("stacked")),
+				     NULL);
+		CHECK (gog_series_get_name (series) != NULL);
+	}
+	CHECK (gog_plot_axis_set_is_valid (plot, GOG_AXIS_SET_XY));
+	CHECK (!gog_plot_axis_set_is_valid (plot, GOG_AXIS_SET_XYZ));
+
+	/* The plot list is borrowed from the chart.  */
+	plots = gog_chart_get_plots (chart);
+	CHECK (plots != NULL && plots->data == GOG_OBJECT (plot));
+
+	/* The element sweep is what the legend uses.  */
+	gog_chart_get_cardinality (chart, &full, &visible);
+	gog_chart_foreach_elem (chart, TRUE, count_chart_elem, &elems);
+
+	view = NULL;
+	{
+		GogRenderer *renderer = gog_renderer_new (graph);
+
+		gog_renderer_update (renderer, 300., 200.);
+		g_object_get (renderer, "view", &view, NULL);
+		if (view != NULL) {
+			GogView *chart_view =
+				gog_view_find_child_view (view, GOG_OBJECT (chart));
+			GogViewRequisition req = { 0., 0. };
+			GogViewRequisition min_req = { 0., 0. };
+			GSList const *toolkit;
+
+			CHECK (chart_view != NULL);
+			if (chart_view != NULL) {
+				gog_view_get_natural_size (chart_view, &req);
+				gog_view_size_child_request (chart_view, &req, &req,
+							     &min_req);
+				toolkit = gog_view_get_toolkit (chart_view);
+				if (toolkit != NULL) {
+					GogToolAction *action =
+						gog_tool_action_new (chart_view,
+								     toolkit->data,
+								     1., 2.);
+
+					gog_tool_action_double_click (action);
+					gog_tool_action_free (action);
+				}
+				child = gog_view_get_view_at_point (chart_view, 150., 100.,
+								    &obj, &tool);
+				tip = gog_view_get_tip_at_point (chart_view, 150., 100.);
+				g_free (tip);
+			}
+			g_object_unref (view);
+		}
+		g_object_unref (renderer);
+	}
+	(void) child;
+	(void) tool;
+
+	/* Clearing a throwaway plot's series must work.  */
+	{
+		GogPlot *extra = chart_add_plot (chart, "XY", "XY Lines");
+
+		if (extra != NULL) {
+			plot_add_xy_series (extra,
+					    (double const[]) { 1., 2. },
+					    (double const[]) { 1., 2. }, 2);
+			gog_plot_clear_series (extra);
+			CHECK (gog_plot_get_series (extra) == NULL);
+		}
+	}
+
+	g_object_unref (graph);
+}
+
+/* ------------------------------------------------------------------------- */
+
+static void
+count_theme (gpointer data, gpointer user_data)
+{
+	(void) data;
+	(*(unsigned *) user_data)++;
+}
+
+static void
+count_color_map (G_GNUC_UNUSED GogAxisColorMap const *map, gpointer user_data)
+{
+	(*(unsigned *) user_data)++;
+}
+
+/* Object roles, names, themes and the text/label objects.  */
+static void
+test_object_theme_label_api (void)
+{
+	GogGraph *graph = new_graph (200., 100.);
+	GogChart *chart = graph_add_chart (graph);
+	GogObject *title, *deprecated, *role_child;
+	GogObjectRole const *role;
+	GError *error = NULL;
+	GODoc *doc = GO_DOC (g_object_new (GO_TYPE_DOC, NULL));
+	GSList *names;
+	unsigned n_themes = 0;
+
+	CHECK (gog_object_add_by_name2 (GOG_OBJECT (chart), "Legend", NULL) != NULL);
+	gog_object_set_name (GOG_OBJECT (chart), g_strdup ("TheChart"), NULL);
+	CHECK (g_strcmp0 (gog_object_get_name (GOG_OBJECT (chart)), "TheChart") == 0);
+
+	/* The deprecated entry points must stay functional.  */
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	deprecated = gog_object_add_by_name (GOG_OBJECT (chart), "Title", NULL);
+	role = gog_object_find_role_by_name (GOG_OBJECT (chart), "Legend");
+	role_child = role != NULL
+		? gog_object_add_by_role (GOG_OBJECT (chart), role, NULL)
+		: NULL;
+	G_GNUC_END_IGNORE_DEPRECATIONS
+	CHECK (deprecated != NULL);
+	CHECK (role_child != NULL);
+	gog_object_request_editor_update (GOG_OBJECT (chart));
+
+	title = gog_object_get_child_by_name (GOG_OBJECT (chart), "Title");
+	CHECK (title != NULL);
+	gog_object_set_name (title, g_strdup ("MyTitle"), &error);
+	CHECK (error == NULL);
+	CHECK (g_strcmp0 (gog_object_get_name (title), "MyTitle") == 0);
+	gog_object_request_editor_update (GOG_OBJECT (chart));
+	gog_object_document_changed (GOG_OBJECT (chart), doc);
+
+	/* Label text accessors.  */
+	{
+		GogLabel *label = GOG_LABEL (g_object_new (GOG_TYPE_LABEL, NULL));
+		GOData *data = go_data_scalar_str_new_copy ("hello");
+		GogLabel *other;
+
+		CHECK (gog_text_get_str (GOG_TEXT (label)) == NULL);
+		gog_dataset_set_dim (GOG_DATASET (label), 0, data, NULL);
+		{
+			char *str = gog_text_get_str (GOG_TEXT (label));
+
+			CHECK (g_strcmp0 (str, "hello") == 0);
+			g_free (str);
+		}
+		{
+			PangoAttrList *markup = gog_text_get_markup (GOG_TEXT (label));
+
+			if (markup != NULL)
+				pango_attr_list_unref (markup);
+		}
+		g_object_set (label, "justification", "left", NULL);
+		{
+			char *justification = NULL;
+
+			g_object_get (label, "justification", &justification, NULL);
+			CHECK (g_strcmp0 (justification, "left") == 0);
+			g_free (justification);
+		}
+		g_object_set (label, "allow-markup", TRUE, NULL);
+		{
+			gboolean allow = FALSE;
+
+			g_object_get (label, "allow-markup", &allow, NULL);
+			CHECK (allow);
+		}
+
+		/* gog_dataset_dup_to_simple copies the dimension.  */
+		other = GOG_LABEL (g_object_new (GOG_TYPE_LABEL, NULL));
+		gog_dataset_dup_to_simple (GOG_DATASET (label), GOG_DATASET (other));
+		CHECK (gog_dataset_get_dim (GOG_DATASET (other), 0) != NULL);
+		g_object_unref (other);
+		g_object_unref (label);
+	}
+
+	/* Theme registry and duplication.  */
+	names = gog_theme_registry_get_theme_names ();
+	CHECK (names != NULL);
+	g_slist_free (names);
+	gog_theme_foreach (count_theme, &n_themes);
+	CHECK (n_themes > 0);
+	{
+		GogTheme *def = gog_theme_registry_lookup ("Default");
+
+		CHECK (def != NULL);
+		if (def != NULL) {
+			GogTheme *dup = gog_theme_dup (def);
+
+			CHECK (dup != NULL);
+			if (dup != NULL) {
+				CHECK (gog_theme_get_id (dup) != NULL);
+				CHECK (gog_theme_get_name (dup) != NULL);
+				CHECK (gog_theme_get_description (dup) != NULL);
+				g_object_unref (dup);
+			}
+		}
+	}
+
+	g_object_unref (doc);
+	g_object_unref (graph);
+}
+
+/* ------------------------------------------------------------------------- */
+
+/* Colour maps and the color-scale/3D-box/grid property surfaces.  */
+static void
+test_color_and_misc_props (void)
+{
+	GOColor colors[3] = { GO_COLOR_RED, GO_COLOR_GREEN, GO_COLOR_BLUE };
+	GogAxisColorMap *map;
+	unsigned n_maps = 0;
+	GogGraph *graph;
+	GogChart *chart;
+	GogObject *scale, *box, *grid;
+
+	map = gog_axis_color_map_from_colors ("api-test-map", 3, colors,
+					      GO_RESOURCE_RW);
+	CHECK (map != NULL);
+	if (map != NULL) {
+		CHECK (g_strcmp0 (gog_axis_color_map_get_id (map),
+				  "api-test-map") == 0);
+		CHECK (gog_axis_color_map_get_name (map) != NULL);
+		gog_axis_color_map_foreach (count_color_map, &n_maps);
+		CHECK (n_maps > 0);
+		g_object_unref (map);
+	}
+
+	graph = new_graph (200., 100.);
+	chart = graph_add_chart (graph);
+	gog_chart_axis_set_assign (chart, GOG_AXIS_SET_XY_pseudo_3d);
+
+	scale = gog_object_add_by_name2 (GOG_OBJECT (chart), "Color-Scale", NULL);
+	if (scale != NULL) {
+		GogAxis *axis = GOG_AXIS (g_object_new (GOG_TYPE_AXIS,
+							"type", GOG_AXIS_COLOR,
+							NULL));
+
+		g_object_set (scale, "horizontal", TRUE, "width", 12., NULL);
+		gog_color_scale_set_axis (GOG_COLOR_SCALE (scale), axis);
+		CHECK (gog_color_scale_get_axis (GOG_COLOR_SCALE (scale)) == axis);
+		{
+			gboolean horizontal = FALSE;
+			double width = -1.;
+			int tick = -1;
+
+			g_object_get (scale, "horizontal", &horizontal,
+				      "width", &width, "tick-size-pts", &tick, NULL);
+			CHECK (horizontal && width == 12. && tick >= 0);
+		}
+		g_object_set (scale, "horizontal", FALSE, "width", 20.,
+			      "axis", "", "tick-size-pts", 6, NULL);
+		g_object_unref (axis);
+	}
+
+	box = gog_object_add_by_name2 (GOG_OBJECT (chart), "3D-Box", NULL);
+	if (box != NULL) {
+		int psi = 0, theta = 0, phi = 0, fov = 0;
+
+		g_object_set (box, "psi", 30, "theta", 40, "phi", 50, "fov", 20, NULL);
+		g_object_get (box, "psi", &psi, "theta", &theta,
+			      "phi", &phi, "fov", &fov, NULL);
+		/* Degrees are stored in radians; the getter truncates.  */
+		CHECK (abs (psi - 30) <= 1 && abs (theta - 40) <= 1 &&
+		       abs (phi - 50) <= 1 && abs (fov - 20) <= 1);
+	}
+
+	grid = gog_object_add_by_name2 (GOG_OBJECT (chart), "Grid", NULL);
+	if (grid != NULL) {
+		int type = -1;
+
+		g_object_set (grid, "type", GOG_GRID_XY, NULL);
+		g_object_get (grid, "type", &type, NULL);
+		CHECK (type == GOG_GRID_XY);
+	}
+
+	g_object_unref (graph);
+}
+
+/* Error bars attach to a series through its X/Y error properties.  */
+static void
+test_error_bars (void)
+{
+	GogGraph *graph = new_graph (300., 200.);
+	GogChart *chart = graph_add_chart (graph);
+	GogPlot *plot = chart_add_plot (chart, "XY", "XY Lines");
+	GogSeries *series;
+	GogErrorBar *bar, *dup;
+	double min = 0., max = 0.;
+	cairo_surface_t *surface;
+	gboolean ok = FALSE;
+
+	if (plot == NULL) {
+		skip ("error bar test (no XY plot)");
+		g_object_unref (graph);
+		return;
+	}
+	series = plot_add_xy_series (plot,
+				     (double const[]) { 1., 2., 3. },
+				     (double const[]) { 10., 20., 30. }, 3);
+	if (series == NULL) {
+		skip ("error bar test (no series)");
+		g_object_unref (graph);
+		return;
+	}
+
+	/* Y+err / Y-err and X+err / X-err.  */
+	gog_dataset_set_dim (GOG_DATASET (series), 2,
+			     go_data_vector_val_new_copy (
+				     (double[]) { 1., 2., 3. }, 3), NULL);
+	gog_dataset_set_dim (GOG_DATASET (series), 3,
+			     go_data_vector_val_new_copy (
+				     (double[]) { .5, .5, .5 }, 3), NULL);
+	gog_dataset_set_dim (GOG_DATASET (series), 4,
+			     go_data_vector_val_new_copy (
+				     (double[]) { .1, .1, .1 }, 3), NULL);
+	gog_dataset_set_dim (GOG_DATASET (series), 5,
+			     go_data_vector_val_new_copy (
+				     (double[]) { .1, .1, .1 }, 3), NULL);
+
+	bar = g_object_new (GOG_TYPE_ERROR_BAR, NULL);
+	bar->type = GOG_ERROR_BAR_TYPE_ABSOLUTE;
+	bar->display = GOG_ERROR_BAR_DISPLAY_BOTH;
+	g_object_set (series, "y-errors", bar, NULL);
+	g_object_set (series, "x-errors", bar, NULL);
+	g_object_unref (bar);
+
+	bar = NULL;
+	g_object_get (series, "y-errors", &bar, NULL);
+	CHECK (bar != NULL);
+	if (bar != NULL) {
+		CHECK (gog_error_bar_get_bounds (bar, 0, &min, &max));
+		CHECK (min == 0.5 && max == 1.);
+		gog_error_bar_get_minmax (bar, &min, &max);
+		CHECK (min < 10. && max > 30.);
+		dup = gog_error_bar_dup (bar);
+		CHECK (dup != NULL && dup != bar);
+		if (dup != NULL)
+			g_object_unref (dup);
+		g_object_unref (bar);
+	}
+
+	/* Rendering draws the error bars through gog_error_bar_render().  */
+	surface = render_graph (graph, 300., 200., &ok);
+	CHECK (ok);
+	cairo_surface_destroy (surface);
+
+	g_object_unref (graph);
+}
+
+/* Boxed object types and the small renderer/graph accessors.  */
+static void
+test_boxed_and_misc_api (void)
+{
+	GogGraph *graph = new_graph (400., 300.);
+	GogChart *chart = graph_add_chart (graph);
+	GogPlot *plot = chart_add_plot (chart, "XY", "XY Lines");
+	GogAxis *axis = plot != NULL ? gog_plot_get_axis (plot, GOG_AXIS_X) : NULL;
+	GogView *view;
+	GogViewAllocation area = { 0., 0., 400., 300. };
+	GogAxisMap *amap;
+	GogChartMap *cmap;
+	GogChartMap3D *m3d;
+	GogObjectRole const *role;
+	GSList *data;
+	double u, v;
+
+	if (axis == NULL) {
+		skip ("boxed api test (no XY plot)");
+		g_object_unref (graph);
+		return;
+	}
+	(void) plot_add_xy_series (plot,
+				   (double const[]) { 0., 1., 2., 3., 4. },
+				   (double const[]) { 1., 3., 2., 5., 4. }, 5);
+
+	/* The role boxed type.  */
+	role = gog_object_find_role_by_name (GOG_OBJECT (chart), "Legend");
+	CHECK (role != NULL);
+	if (role != NULL) {
+		GogObjectRole *role_copy = g_boxed_copy (gog_object_role_get_type (),
+							 (gpointer) role);
+
+		CHECK (role_copy != NULL);
+		g_boxed_free (gog_object_role_get_type (), role_copy);
+	}
+
+	/* Axis-map boxed copy (also exercises the ref function).  */
+	gog_axis_set_bounds (axis, 0., 10.);
+	amap = gog_axis_map_new (axis, 20., 100.);
+	CHECK (amap != NULL);
+	if (amap != NULL) {
+		GogAxisMap *amap2 = g_boxed_copy (gog_axis_map_get_type (), amap);
+
+		CHECK (amap2 != NULL);
+		/* A discrete axis copy is still discrete.  */
+		g_boxed_free (gog_axis_map_get_type (), amap2);
+		gog_axis_map_free (amap);
+	}
+
+	CHECK (gog_chart_axis_set_is_valid (chart, GOG_AXIS_SET_XY));
+	CHECK (!gog_chart_axis_set_is_valid (chart, GOG_AXIS_SET_RADAR));
+
+	/* Chart map boxed copy and view conversion.  */
+	{
+		gboolean ok = FALSE;
+		cairo_surface_t *pre = render_graph (graph, 400., 300., &ok);
+
+		cairo_surface_destroy (pre);
+	}
+	gog_axis_set_bounds (gog_plot_get_axis (plot, GOG_AXIS_Y), 0., 10.);
+	cmap = gog_chart_map_new (chart, &area, axis,
+				  gog_plot_get_axis (plot, GOG_AXIS_Y), NULL, FALSE);
+	CHECK (cmap != NULL);
+	if (cmap != NULL) {
+		GogChartMap *cmap2;
+
+		gog_chart_map_view_to_2D (cmap, 200., 150., &u, &v);
+		(void) u;
+		(void) v;
+		cmap2 = g_boxed_copy (gog_chart_map_get_type (), cmap);
+		CHECK (cmap2 != NULL);
+		g_boxed_free (gog_chart_map_get_type (), cmap2);
+		gog_chart_map_free (cmap);
+	}
+
+	/* A 3D map on a plain XY chart is not valid, but the boxed type
+	 * still copies it.  */
+	view = gog_object_new_view (GOG_OBJECT (chart), NULL);
+	if (view != NULL) {
+		guint handler = g_log_set_handler (NULL, G_LOG_LEVEL_WARNING,
+						   quiet_log, NULL);
+
+		m3d = gog_chart_map_3d_new (view, &area, axis,
+					    gog_plot_get_axis (plot, GOG_AXIS_Y),
+					    NULL);
+		g_log_remove_handler (NULL, handler);
+		CHECK (m3d != NULL);
+		if (m3d != NULL) {
+			GogChartMap3D *m3d2 = g_boxed_copy (
+				gog_chart_map_3d_get_type (), m3d);
+
+			CHECK (m3d2 != NULL);
+			g_boxed_free (gog_chart_map_3d_get_type (), m3d2);
+			gog_chart_map_3d_free (m3d);
+		}
+		g_object_unref (view);
+	}
+
+	/* gog_axis_get_grid_line returns a child for both tick kinds.  */
+	(void) gog_axis_get_grid_line (axis, TRUE);
+	(void) gog_axis_get_grid_line (axis, FALSE);
+
+	/* Graph level accessors.  The data list is borrowed.  */
+	data = gog_graph_get_data (graph);
+	(void) data;
+	CHECK (GOG_OBJECT_GET_CLASS (graph)->type_name != NULL);
+
+	g_object_unref (graph);
+}
+
+/* A chart with a title, legend and data labels renders through the
+ * text, legend and series-label view paths.  */
+static void
+test_render_decorations (void)
+{
+	GogGraph *graph = new_graph (400., 300.);
+	GogChart *chart = graph_add_chart (graph);
+	GogPlot *plot = chart_add_plot (chart, "XY", "XY Lines");
+	GogSeries *series;
+	cairo_surface_t *surface;
+	cairo_t *cr;
+	gboolean ok = FALSE;
+
+	if (plot == NULL) {
+		skip ("decoration render (no XY plot)");
+		g_object_unref (graph);
+		return;
+	}
+	series = plot_add_xy_series (plot,
+				     (double const[]) { 0., 1., 2., 3., 4. },
+				     (double const[]) { 1., 3., 2., 5., 4. }, 5);
+	gog_object_add_by_name2 (GOG_OBJECT (chart), "Title", NULL);
+	gog_object_add_by_name2 (GOG_OBJECT (chart), "Legend", NULL);
+	if (series != NULL)
+		gog_object_add_by_name2 (GOG_OBJECT (series), "Data labels", NULL);
+
+	surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 400, 300);
+	cr = cairo_create (surface);
+	gog_graph_render_to_cairo (graph, cr, 400., 300.);
+	CHECK (region_ink (surface, 0, 0, 400, 300) > 0);
+	cairo_destroy (cr);
+	cairo_surface_destroy (surface);
+
+	/* The same through the shared helper.  */
+	surface = render_graph (graph, 400., 300., &ok);
+	CHECK (ok);
+	cairo_surface_destroy (surface);
+
+	g_object_unref (graph);
+}
+
+/* Tooltip hit-testing per plot engine.  gog_plot_view_get_data_at_point is
+ * only otherwise reached through the canvas item's tooltip path, so probe
+ * a grid of the plot view for every registered engine.  */
+static void
+test_plot_view_probes (void)
+{
+	GHashTableIter fiter, titer;
+	gpointer fkey, fval, tkey, tval;
+	unsigned probed = 0;
+
+	if (!have_plugins) {
+		skip ("plot view probes (no plugins)");
+		return;
+	}
+
+	g_hash_table_iter_init (&fiter, (GHashTable *) gog_plot_families ());
+	while (g_hash_table_iter_next (&fiter, &fkey, &fval)) {
+		GogPlotFamily *family = fval;
+
+		g_hash_table_iter_init (&titer, family->types);
+		while (g_hash_table_iter_next (&titer, &tkey, &tval)) {
+			GogPlotType *type = tval;
+			GogGraph *graph = new_graph (300., 200.);
+			GogChart *chart = graph_add_chart (graph);
+			GogPlot *plot = gog_plot_new_by_type (type);
+			GogPlotDesc const *desc;
+			GogSeries *series;
+			GogRenderer *renderer;
+			GogView *base_view = NULL, *plot_view;
+			double px, py;
+			unsigned i;
+
+			if (plot == NULL ||
+			    gog_object_add_by_name2 (GOG_OBJECT (chart), "Plot",
+						     GOG_OBJECT (plot)) == NULL) {
+				g_object_unref (graph);
+				continue;
+			}
+			series = gog_plot_new_series (plot);
+			desc = gog_plot_description (plot);
+			for (i = 0; series != NULL && i < desc->series.num_dim; i++) {
+				GOData *dat = make_dim_data (&desc->series.dim[i], 5);
+
+				if (dat == NULL)
+					break;
+				gog_dataset_set_dim (GOG_DATASET (series), i, dat, NULL);
+			}
+			if (series != NULL) {
+				gog_object_request_update (GOG_OBJECT (series));
+				gog_object_update (GOG_OBJECT (series));
+			}
+			renderer = gog_renderer_new (graph);
+			gog_renderer_update (renderer, 300., 200.);
+			g_object_get (renderer, "view", &base_view, NULL);
+			plot_view = base_view != NULL
+				? gog_view_find_child_view (base_view,
+							    GOG_OBJECT (plot))
+				: NULL;
+			if (plot_view != NULL) {
+				double x0 = plot_view->allocation.x;
+				double y0 = plot_view->allocation.y;
+				double x1 = x0 + plot_view->allocation.w;
+				double y1 = y0 + plot_view->allocation.h;
+
+				for (py = y0; py < y1; py += 3.)
+					for (px = x0; px < x1; px += 3.) {
+						GogSeries *hit = NULL;
+
+						(void) gog_plot_view_get_data_at_point (
+							GOG_PLOT_VIEW (plot_view),
+							px, py, &hit);
+					}
+				if (x1 > x0 && y1 > y0) {
+					char *tip = gog_view_get_tip_at_point (
+						plot_view, x0 + 1., y0 + 1.);
+
+					g_free (tip);
+				}
+				probed++;
+			}
+			if (base_view != NULL)
+				g_object_unref (base_view);
+			g_object_unref (renderer);
+			g_object_unref (graph);
+		}
+	}
+
+	check (probed > 0, "at least one plot view was probed");
+}
+
+/* The 1.5d series roles and the "errors" property.  */
+static void
+test_barcol_roles (void)
+{
+	GogGraph *graph = new_graph (300., 200.);
+	GogChart *chart = graph_add_chart (graph);
+	GogPlot *plot = chart_add_plot (chart, "Column", "Adjacent Columns");
+	GogSeries *series;
+	GogErrorBar *bar;
+	GogObject *child;
+	cairo_surface_t *surface;
+	gboolean ok = FALSE;
+
+	if (plot == NULL) {
+		skip ("bar/col roles (no Column plot)");
+		g_object_unref (graph);
+		return;
+	}
+	series = plot_add_xy_series (plot,
+				     (double const[]) { 0., 1., 2., 3., 4. },
+				     (double const[]) { 1., 3., 2., 5., 4. }, 5);
+	if (series == NULL) {
+		g_object_unref (graph);
+		return;
+	}
+	gog_dataset_set_dim (GOG_DATASET (series), 2,
+			     go_data_vector_val_new_copy ((double[]) { 1., 1., 1., 1., 1. }, 5),
+			     NULL);
+	gog_dataset_set_dim (GOG_DATASET (series), 3,
+			     go_data_vector_val_new_copy ((double[]) { 1., 1., 1., 1., 1. }, 5),
+			     NULL);
+
+	/* Adding and removing each role exercises can_add, post_add and
+	 * pre_remove.  clear_parent leaves the caller's reference.  */
+	child = gog_object_add_by_name2 (GOG_OBJECT (series), "Series lines", NULL);
+	CHECK (child != NULL);
+	if (child != NULL) {
+		CHECK (gog_object_clear_parent (child));
+		g_object_unref (child);
+	}
+	child = gog_object_add_by_name2 (GOG_OBJECT (series), "Drop lines", NULL);
+	CHECK (child != NULL);
+	if (child != NULL) {
+		CHECK (gog_object_clear_parent (child));
+		g_object_unref (child);
+	}
+	child = gog_object_add_by_name2 (GOG_OBJECT (series), "Lines", NULL);
+	CHECK (child != NULL);
+	if (child != NULL) {
+		CHECK (gog_object_clear_parent (child));
+		g_object_unref (child);
+	}
+
+	bar = g_object_new (GOG_TYPE_ERROR_BAR, NULL);
+	bar->type = GOG_ERROR_BAR_TYPE_ABSOLUTE;
+	g_object_set (series, "errors", bar, NULL);
+	g_object_unref (bar);
+
+	/* Render again with the line roles present.  */
+	(void) gog_object_add_by_name2 (GOG_OBJECT (series), "Series lines", NULL);
+	surface = render_graph (graph, 300., 200., &ok);
+	CHECK (ok);
+	cairo_surface_destroy (surface);
+
+	/* The can_add handlers run for the possible-addition list.  */
+	g_slist_free (gog_object_possible_additions (GOG_OBJECT (series)));
+
+	g_object_unref (graph);
+}
+
 #ifdef GOFFICE_WITH_GTK
 /* Display-only tests.  They build Gtk dialogs and widgets, pump the
  * pending events and tear them down again; no events are synthesized.  */
@@ -4136,6 +5062,73 @@ find_widget_named (GtkWidget *widget, char const *name)
 		found = find_widget_named (GTK_WIDGET (ptr->data), name);
 	g_list_free (children);
 	return found;
+}
+
+/* Find the first descendant of @widget that is a @type; radio buttons are
+ * skipped when @skip_radios is %TRUE.  Plugins that create controls at run
+ * time (instead of loading them from a .ui file) have no buildable name.  */
+static GtkWidget *
+find_widget_of_type (GtkWidget *widget, GType type, gboolean skip_radios)
+{
+	GtkWidget *found = NULL;
+	GList *children, *ptr;
+
+	if (G_TYPE_CHECK_INSTANCE_TYPE (widget, type) &&
+	    !(skip_radios && GTK_IS_RADIO_BUTTON (widget)))
+		return widget;
+	if (!GTK_IS_CONTAINER (widget))
+		return NULL;
+	children = gtk_container_get_children (GTK_CONTAINER (widget));
+	for (ptr = children; ptr != NULL && found == NULL; ptr = ptr->next)
+		found = find_widget_of_type (GTK_WIDGET (ptr->data), type,
+					     skip_radios);
+	g_list_free (children);
+	return found;
+}
+
+/* Attach a series carrying synthetic data for every dimension @plot
+ * declares, mirroring the engine smoke test.  */
+static GogSeries *
+plot_add_synthetic_series (GogPlot *plot, unsigned n)
+{
+	GogPlotDesc const *desc = gog_plot_description (plot);
+	GogSeries *series = gog_plot_new_series (plot);
+	unsigned i;
+
+	for (i = 0; series != NULL && i < desc->series.num_dim; i++) {
+		GOData *dat = make_dim_data (&desc->series.dim[i], n);
+
+		if (dat == NULL)
+			break;
+		gog_dataset_set_dim (GOG_DATASET (series), i, dat, NULL);
+	}
+	if (series != NULL) {
+		gog_object_request_update (GOG_OBJECT (series));
+		gog_object_update (GOG_OBJECT (series));
+	}
+	return series;
+}
+
+/* Instantiate a plot engine by type name.  Some engines (e.g. the double
+ * histogram) are registered but not exposed by any plot type in the plugin
+ * XML, so they cannot be reached through chart_add_plot().  */
+static GogPlot *
+chart_add_engine_plot (GogChart *chart, char const *engine)
+{
+	GType type = g_type_from_name (engine);
+	GogPlot *plot;
+
+	if (type == 0 || !g_type_is_a (type, GOG_TYPE_PLOT))
+		return NULL;
+	plot = g_object_new (type, NULL);
+	if (plot == NULL)
+		return NULL;
+	if (gog_object_add_by_name2 (GOG_OBJECT (chart), "Plot",
+				     GOG_OBJECT (plot)) == NULL) {
+		g_object_unref (plot);
+		return NULL;
+	}
+	return plot;
 }
 
 typedef struct {
@@ -4605,6 +5598,794 @@ test_display_series_fill_sensitivity (void)
 	g_object_unref (dalloc);
 	g_object_unref (graph);
 }
+
+/* Every object editor must build and tear down without warnings; this
+ * covers the populate_editor() methods of the object classes.  */
+static void
+test_display_editor_sweep (void)
+{
+	GogGraph *graph = new_graph (300., 200.);
+	GogChart *chart = graph_add_chart (graph);
+	GogPlot *plot = chart_add_plot (chart, "XY", "XY Lines");
+	GogSeries *series = NULL;
+	GObject *objs[24];
+	GogDataAllocator *dalloc;
+	GLogLevelFlags old_fatal;
+	guint handler;
+	unsigned criticals = 0, n = 0, i;
+
+	if (plot == NULL) {
+		skip ("editor sweep (no XY plot)");
+		g_object_unref (graph);
+		return;
+	}
+	series = plot_add_xy_series (plot,
+				     (double const[]) { 0., 1., 2., 3., 4. },
+				     (double const[]) { 1., 3., 2., 5., 4. }, 5);
+	if (series != NULL) {
+		GogObject *o;
+
+		objs[n++] = G_OBJECT (series);
+		o = gog_object_add_by_name2 (GOG_OBJECT (series), "Point", NULL);
+		if (o != NULL)
+			objs[n++] = G_OBJECT (o);
+		o = gog_object_add_by_name2 (GOG_OBJECT (series), "Data labels", NULL);
+		if (o != NULL)
+			objs[n++] = G_OBJECT (o);
+	}
+	objs[n++] = G_OBJECT (chart);
+	objs[n++] = G_OBJECT (plot);
+	objs[n++] = G_OBJECT (gog_plot_get_axis (plot, GOG_AXIS_X));
+	objs[n++] = G_OBJECT (gog_plot_get_axis (plot, GOG_AXIS_Y));
+	if (have_plugins) {
+		static const struct {
+			char const *family;
+			char const *type;
+		} more_plots[] = {
+			{ "Column", "Adjacent Columns" },
+			{ "DropBar", "Vertical Drop Bars" },
+			{ "Area", "Areas" },
+			{ "MinMax", "Vertical Min Max Lines" }
+		};
+		unsigned j;
+
+		for (j = 0; j < G_N_ELEMENTS (more_plots); j++) {
+			GogPlot *extra = chart_add_plot (chart, more_plots[j].family,
+							 more_plots[j].type);
+			GogSeries *es;
+
+			if (extra == NULL)
+				continue;
+			objs[n++] = G_OBJECT (extra);
+			es = plot_add_xy_series (extra,
+						 (double const[]) { 0., 1., 2. },
+						 (double const[]) { 1., 2., 3. }, 3);
+			if (es == NULL)
+				continue;
+			objs[n++] = G_OBJECT (es);
+			if (j == 0) {
+				GogObject *o = gog_object_add_by_name2 (
+					GOG_OBJECT (es), "Series lines", NULL);
+
+				if (o != NULL)
+					objs[n++] = G_OBJECT (o);
+				o = gog_object_add_by_name2 (GOG_OBJECT (es),
+							     "Point", NULL);
+				if (o != NULL)
+					objs[n++] = G_OBJECT (o);
+			}
+		}
+	}
+	{
+		static char const * const roles[] = {
+			"Title", "Legend", "Grid", "3D-Box", "Color-Scale"
+		};
+
+		for (i = 0; i < G_N_ELEMENTS (roles); i++) {
+			GogObject *o = gog_object_add_by_name2 (GOG_OBJECT (chart),
+								roles[i], NULL);
+			if (o != NULL)
+				objs[n++] = G_OBJECT (o);
+		}
+	}
+	if (series != NULL && have_plugins) {
+		char const *engine = first_trend_line_engine_name ();
+
+		if (engine != NULL) {
+			GogTrendLine *tl = gog_trend_line_new_by_name (engine);
+
+			if (tl != NULL &&
+			    gog_object_add_by_name2 (GOG_OBJECT (series), "Trend line",
+						     GOG_OBJECT (tl)) != NULL) {
+				objs[n++] = G_OBJECT (tl);
+				if (GOG_IS_REG_CURVE (tl)) {
+					GogObject *o = gog_object_add_by_name2 (
+						GOG_OBJECT (tl), "Equation", NULL);
+
+					if (o != NULL)
+						objs[n++] = G_OBJECT (o);
+				}
+			}
+		}
+	}
+
+	old_fatal = g_log_set_always_fatal ((GLogLevelFlags) 0);
+	handler = g_log_set_handler (NULL,
+				     G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL,
+				     count_critical, &criticals);
+	for (i = 0; i < n; i++) {
+		GtkWidget *notebook;
+
+		if (objs[i] == NULL)
+			continue;
+		dalloc = g_object_new (test_allocator_get_type (), NULL);
+		notebook = gog_object_get_editor (GOG_OBJECT (objs[i]), dalloc, NULL);
+		check (notebook != NULL, G_OBJECT_TYPE_NAME (objs[i]));
+		if (notebook != NULL) {
+			g_object_ref_sink (notebook);
+			gtk_widget_destroy (notebook);
+			g_object_unref (notebook);
+		}
+		g_object_unref (dalloc);
+	}
+	g_log_remove_handler (NULL, handler);
+	g_log_set_always_fatal (old_fatal);
+
+	check (criticals == 0, "the editor sweep is quiet");
+	g_object_unref (graph);
+}
+
+/* The Pie plugin editor: populate the plot editor, drive each control and
+ * check the property it feeds, then do the same for the series-element
+ * editor and the ring plot editor.  This covers plugins/plot_pie/
+ * gog-pie-prefs.c.  */
+static void
+test_display_pie_editor (void)
+{
+	GogGraph *graph = new_graph (250., 200.);
+	GogChart *chart = graph_add_chart (graph);
+	GogPlot *plot = chart_add_plot (chart, "Pie", "Pie");
+	GogSeries *series;
+	GogDataAllocator *dalloc;
+	GtkWidget *notebook, *w;
+	GLogLevelFlags old_fatal;
+	guint handler;
+	unsigned criticals = 0;
+	double d;
+	gboolean b;
+	char *str;
+
+	if (plot == NULL) {
+		skip ("pie editor (no Pie plot)");
+		g_object_unref (graph);
+		return;
+	}
+	series = gog_plot_new_series (plot);
+	CHECK (series != NULL);
+	gog_dataset_set_dim (GOG_DATASET (series), 0,
+			     go_data_vector_str_new_copy (
+				     (char const *[]) { "one", "two", "three" },
+				     3), NULL);
+	gog_dataset_set_dim (GOG_DATASET (series), 1,
+			     go_data_vector_val_new_copy (
+				     (double []) { 1., 2., 3. }, 3),
+			     NULL);
+	gog_object_request_update (GOG_OBJECT (series));
+	gog_object_update (GOG_OBJECT (series));
+
+	dalloc = g_object_new (test_allocator_get_type (), NULL);
+	old_fatal = g_log_set_always_fatal ((GLogLevelFlags) 0);
+	handler = g_log_set_handler (NULL,
+				     G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL,
+				     count_critical, &criticals);
+
+	/* Plot editor.  */
+	notebook = gog_object_get_editor (GOG_OBJECT (plot), dalloc, NULL);
+	check (notebook != NULL, "the pie plot editor is built");
+	if (notebook != NULL) {
+		w = find_widget_named (notebook, "rotation_spinner");
+		check (w != NULL, "the pie editor has a rotation spinner");
+		if (w != NULL) {
+			gtk_spin_button_set_value (GTK_SPIN_BUTTON (w), 45.);
+			g_object_get (plot, "initial-angle", &d, NULL);
+			check_near (d, 45., 1e-9,
+				    "rotation_spinner feeds initial-angle "
+				    "(gog-pie-prefs.c:80)");
+		}
+
+		w = find_widget_named (notebook, "separation_spinner");
+		check (w != NULL, "the pie editor has a separation spinner");
+		if (w != NULL) {
+			gtk_spin_button_set_value (GTK_SPIN_BUTTON (w), 25.);
+			g_object_get (plot, "default-separation", &d, NULL);
+			check_near (d, 0.25, 1e-9,
+				    "separation_spinner feeds "
+				    "default-separation (gog-pie-prefs.c:74)");
+		}
+
+		w = find_widget_named (notebook, "vary_style_by_element");
+		check (w != NULL, "the pie editor has a vary-style toggle");
+		if (w != NULL) {
+			gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w),
+						     FALSE);
+			g_object_get (plot, "vary-style-by-element", &b, NULL);
+			check (!b,
+			       "vary_style_by_element feeds "
+			       "vary-style-by-element (gog-pie-prefs.c:87)");
+		}
+
+		w = find_widget_named (notebook, "neg-box");
+		check (w != NULL, "the pie editor has a negatives combo");
+		if (w != NULL) {
+			gtk_combo_box_set_active (GTK_COMBO_BOX (w), 2);
+			g_object_get (plot, "show-negs", &str, NULL);
+			check (g_strcmp0 (str, "white") == 0,
+			       "neg-box feeds show-negs (gog-pie-prefs.c:94)");
+			g_free (str);
+		}
+
+		/* "update-editor" refreshes the controls from the plot.  */
+		g_object_set (plot, "default-separation", 0.5, NULL);
+		g_signal_emit_by_name (plot, "update-editor");
+		w = find_widget_named (notebook, "separation_spinner");
+		if (w != NULL)
+			check_near (gtk_spin_button_get_value (
+					    GTK_SPIN_BUTTON (w)), 50., 1e-9,
+				    "update-editor refreshes the separation "
+				    "spinner (gog-pie-prefs.c:136)");
+
+		g_object_ref_sink (notebook);
+		gtk_widget_destroy (notebook);
+		g_object_unref (notebook);
+	}
+
+	/* Series element editor.  */
+	{
+		GogObject *element = gog_object_add_by_name2 (
+			GOG_OBJECT (series), "Point", NULL);
+
+		check (element != NULL, "the pie series element is created");
+		if (element != NULL) {
+			notebook = gog_object_get_editor (element, dalloc, NULL);
+			check (notebook != NULL,
+			       "the pie series element editor is built");
+			if (notebook != NULL) {
+				w = find_widget_named (notebook,
+						       "separation_spinner");
+				check (w != NULL,
+				       "the element editor has a separation "
+				       "spinner");
+				if (w != NULL) {
+					gtk_spin_button_set_value (
+						GTK_SPIN_BUTTON (w), 30.);
+					g_object_get (element, "separation", &d,
+						      NULL);
+					check_near (d, 0.3, 1e-9,
+						    "the element separation "
+						    "spinner feeds separation "
+						    "(gog-pie-prefs.c:30)");
+				}
+				g_object_ref_sink (notebook);
+				gtk_widget_destroy (notebook);
+				g_object_unref (notebook);
+			}
+		}
+	}
+
+	/* Ring plot editor: the ring shares the pie controls and adds the
+	 * center-size spinner.  */
+	plot = chart_add_plot (chart, "Ring", "Ring");
+	check (plot != NULL, "the ring plot type is registered");
+	if (plot != NULL) {
+		series = gog_plot_new_series (plot);
+		CHECK (series != NULL);
+		gog_dataset_set_dim (GOG_DATASET (series), 0,
+				     go_data_vector_str_new_copy (
+					     (char const *[]) { "one", "two" },
+					     2), NULL);
+		gog_dataset_set_dim (GOG_DATASET (series), 1,
+				     go_data_vector_val_new_copy (
+					     (double []) { 1., 2. }, 2),
+				     NULL);
+		gog_object_request_update (GOG_OBJECT (series));
+		gog_object_update (GOG_OBJECT (series));
+
+		notebook = gog_object_get_editor (GOG_OBJECT (plot), dalloc,
+						  NULL);
+		check (notebook != NULL, "the ring plot editor is built");
+		if (notebook != NULL) {
+			w = find_widget_named (notebook, "center_size_spinner");
+			check (w != NULL,
+			       "the ring editor has a center-size spinner");
+			if (w != NULL) {
+				gtk_spin_button_set_value (GTK_SPIN_BUTTON (w),
+							   40.);
+				g_object_get (plot, "center-size", &d, NULL);
+				check_near (d, 0.4, 1e-9,
+					    "center_size_spinner feeds "
+					    "center-size (gog-pie-prefs.c:180)");
+			}
+
+			g_object_ref_sink (notebook);
+			gtk_widget_destroy (notebook);
+			g_object_unref (notebook);
+		}
+	}
+
+	g_log_remove_handler (NULL, handler);
+	g_log_set_always_fatal (old_fatal);
+	check (criticals == 0, "the pie editor sweep is quiet");
+
+	g_object_unref (dalloc);
+	g_object_unref (graph);
+}
+/* The plot_surface plugin editor: the contour toggle and the rows/columns
+ * and missing-data controls of the surface prefs.  */
+static void
+surface_check_contour (GogDataAllocator *dalloc)
+{
+	GogGraph *graph = new_graph (250., 200.);
+	GogChart *chart = graph_add_chart (graph);
+	GogPlot *plot = chart_add_plot (chart, "Contour", "Contour");
+	GtkWidget *notebook, *w;
+	gboolean b;
+
+	check (plot != NULL, "the Contour plot type is registered");
+	if (plot == NULL) {
+		g_object_unref (graph);
+		return;
+	}
+	plot_add_synthetic_series (plot, 5);
+	notebook = gog_object_get_editor (GOG_OBJECT (plot), dalloc, NULL);
+	check (notebook != NULL, "the contour plot editor is built");
+	if (notebook != NULL) {
+		w = find_widget_named (notebook, "transpose");
+		check (w != NULL, "the contour editor has a transpose toggle");
+		if (w != NULL) {
+			gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w), TRUE);
+			g_object_get (plot, "transposed", &b, NULL);
+			check (b, "transpose feeds transposed (gog-xyz-prefs.c:32)");
+		}
+		w = find_widget_named (notebook, "colors");
+		check (w != NULL, "the contour editor has a colors toggle");
+		if (w != NULL) {
+			gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w), FALSE);
+			g_object_get (plot, "vary-style-by-element", &b, NULL);
+			check (!b, "colors feeds vary-style-by-element "
+				   "(gog-xyz-prefs.c:38)");
+		}
+		g_object_ref_sink (notebook);
+		gtk_widget_destroy (notebook);
+		g_object_unref (notebook);
+	}
+	g_object_unref (graph);
+}
+
+static void
+surface_check_xyz_surface (GogDataAllocator *dalloc)
+{
+	GogGraph *graph = new_graph (250., 200.);
+	GogChart *chart = graph_add_chart (graph);
+	GogPlot *plot = chart_add_plot (chart, "Surface", "XYZSurface");
+	GtkWidget *notebook, *w;
+	gboolean b;
+	unsigned u;
+	char *str;
+
+	check (plot != NULL, "the XYZSurface plot type is registered");
+	if (plot == NULL) {
+		g_object_unref (graph);
+		return;
+	}
+	plot_add_synthetic_series (plot, 5);
+	notebook = gog_object_get_editor (GOG_OBJECT (plot), dalloc, NULL);
+	check (notebook != NULL, "the XYZSurface editor is built");
+	if (notebook != NULL) {
+		w = find_widget_named (notebook, "columns_spinner");
+		check (w != NULL, "the XYZSurface editor has a columns spinner");
+		if (w != NULL) {
+			gtk_spin_button_set_value (GTK_SPIN_BUTTON (w), 25.);
+			g_object_get (plot, "columns", &u, NULL);
+			check (u == 25, "columns_spinner feeds columns "
+					"(gog-xyz-surface-prefs.c:42)");
+		}
+		w = find_widget_named (notebook, "rows_spinner");
+		check (w != NULL, "the XYZSurface editor has a rows spinner");
+		if (w != NULL) {
+			gtk_spin_button_set_value (GTK_SPIN_BUTTON (w), 30.);
+			g_object_get (plot, "rows", &u, NULL);
+			check (u == 30, "rows_spinner feeds rows "
+					"(gog-xyz-surface-prefs.c:36)");
+		}
+		w = find_widget_named (notebook, "calc-cols-btn");
+		check (w != NULL, "the XYZSurface editor has a calc-cols button");
+		if (w != NULL) {
+			gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w), TRUE);
+			g_object_get (plot, "auto-columns", &b, NULL);
+			check (b, "calc-cols-btn feeds auto-columns "
+				  "(gog-xyz-surface-prefs.c:48)");
+		}
+		w = find_widget_named (notebook, "preset-cols-btn");
+		check (w != NULL, "the XYZSurface editor has a preset-cols button");
+		if (w != NULL) {
+			gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w), TRUE);
+			g_object_get (plot, "auto-columns", &b, NULL);
+			check (!b, "preset-cols-btn feeds auto-columns "
+				   "(gog-xyz-surface-prefs.c:48)");
+		}
+		w = find_widget_named (notebook, "calc-rows-btn");
+		check (w != NULL, "the XYZSurface editor has a calc-rows button");
+		if (w != NULL) {
+			gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w), TRUE);
+			g_object_get (plot, "auto-rows", &b, NULL);
+			check (b, "calc-rows-btn feeds auto-rows "
+				  "(gog-xyz-surface-prefs.c:64)");
+		}
+		w = find_widget_named (notebook, "preset-rows-btn");
+		check (w != NULL, "the XYZSurface editor has a preset-rows button");
+		if (w != NULL) {
+			gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w), TRUE);
+			g_object_get (plot, "auto-rows", &b, NULL);
+			check (!b, "preset-rows-btn feeds auto-rows "
+				   "(gog-xyz-surface-prefs.c:64)");
+		}
+		w = find_widget_named (notebook, "missing-as-btn");
+		check (w != NULL, "the XYZSurface editor has a missing-as combo");
+		if (w != NULL) {
+			gtk_combo_box_set_active (GTK_COMBO_BOX (w), 1);
+			g_object_get (plot, "missing-as", &str, NULL);
+			check (g_strcmp0 (str, "0") == 0,
+			       "missing-as-btn feeds missing-as "
+			       "(gog-xyz-surface-prefs.c:80)");
+			g_free (str);
+		}
+		g_object_ref_sink (notebook);
+		gtk_widget_destroy (notebook);
+		g_object_unref (notebook);
+	}
+	g_object_unref (graph);
+}
+
+static void
+surface_check_base_surface (GogDataAllocator *dalloc)
+{
+	GogGraph *graph = new_graph (250., 200.);
+	GogChart *chart = graph_add_chart (graph);
+	GogPlot *plot = chart_add_plot (chart, "Surface", "Surface");
+	GtkWidget *notebook, *w;
+	gboolean b;
+
+	check (plot != NULL, "the Surface plot type is registered");
+	if (plot == NULL) {
+		g_object_unref (graph);
+		return;
+	}
+	plot_add_synthetic_series (plot, 5);
+	notebook = gog_object_get_editor (GOG_OBJECT (plot), dalloc, NULL);
+	check (notebook != NULL, "the Surface editor is built");
+	if (notebook != NULL) {
+		w = find_widget_named (notebook, "transpose");
+		check (w != NULL, "the Surface editor has a transpose toggle");
+		if (w != NULL) {
+			gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w), TRUE);
+			g_object_get (plot, "transposed", &b, NULL);
+			check (b, "the Surface transpose toggle is live");
+		}
+		w = find_widget_named (notebook, "colors");
+		check (w != NULL && !gtk_widget_get_visible (w),
+		       "the Surface editor hides the contour colors toggle "
+		       "(gog-xyz-prefs.c:41)");
+		g_object_ref_sink (notebook);
+		gtk_widget_destroy (notebook);
+		g_object_unref (notebook);
+	}
+	g_object_unref (graph);
+}
+
+static void
+surface_check_xy_surface (GogDataAllocator *dalloc)
+{
+	GogGraph *graph = new_graph (250., 200.);
+	GogChart *chart = graph_add_chart (graph);
+	GogPlot *plot = chart_add_plot (chart, "Surface", "XYSurface");
+	GtkWidget *notebook, *grid, *w;
+	gboolean b;
+
+	check (plot != NULL, "the XYSurface plot type is registered");
+	if (plot == NULL) {
+		g_object_unref (graph);
+		return;
+	}
+	plot_add_synthetic_series (plot, 5);
+	notebook = gog_object_get_editor (GOG_OBJECT (plot), dalloc, NULL);
+	check (notebook != NULL, "the XYSurface editor is built");
+	if (notebook != NULL) {
+		/* The density toggle is created at run time, so it has no
+		 * buildable name.  */
+		grid = find_widget_named (notebook, "gog-xyz-surface-prefs");
+		w = grid != NULL
+			? find_widget_of_type (grid, GTK_TYPE_CHECK_BUTTON, TRUE)
+			: NULL;
+		check (w != NULL, "the XYSurface editor has a density toggle");
+		if (w != NULL) {
+			gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w), FALSE);
+			g_object_get (plot, "as-density", &b, NULL);
+			check (!b, "the density toggle feeds as-density "
+				   "(gog-xyz-surface-prefs.c:89)");
+		}
+		g_object_ref_sink (notebook);
+		gtk_widget_destroy (notebook);
+		g_object_unref (notebook);
+	}
+	g_object_unref (graph);
+}
+
+static void
+test_display_surface_editor (void)
+{
+	GogDataAllocator *dalloc = g_object_new (test_allocator_get_type (),
+						 NULL);
+	GLogLevelFlags old_fatal;
+	guint handler;
+	unsigned criticals = 0;
+
+	old_fatal = g_log_set_always_fatal ((GLogLevelFlags) 0);
+	handler = g_log_set_handler (NULL,
+				     G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL,
+				     count_critical, &criticals);
+
+	surface_check_base_surface (dalloc);
+	surface_check_contour (dalloc);
+	surface_check_xyz_surface (dalloc);
+	surface_check_xy_surface (dalloc);
+
+	g_log_remove_handler (NULL, handler);
+	g_log_set_always_fatal (old_fatal);
+	check (criticals == 0, "the surface editor sweep is quiet");
+
+	g_object_unref (dalloc);
+}
+
+/* The plot_distrib plugin editors: box plot, histogram, double histogram
+ * and probability plot.  */
+static void
+test_display_distrib_editor (void)
+{
+	GogGraph *graph = new_graph (250., 200.);
+	GogChart *chart = graph_add_chart (graph);
+	GogPlot *plot = chart_add_plot (chart, "Statistics", "HBoxPlots");
+	GogDataAllocator *dalloc;
+	GLogLevelFlags old_fatal;
+	guint handler;
+	unsigned criticals = 0;
+	GtkWidget *notebook, *w, *grid;
+	gboolean b;
+	int i;
+	double d;
+
+	if (plot == NULL) {
+		skip ("distrib editor (no Statistics plot)");
+		g_object_unref (graph);
+		return;
+	}
+
+	dalloc = g_object_new (test_allocator_get_type (), NULL);
+	old_fatal = g_log_set_always_fatal ((GLogLevelFlags) 0);
+	handler = g_log_set_handler (NULL,
+				     G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL,
+				     count_critical, &criticals);
+
+	/* Box plot.  */
+	plot_add_synthetic_series (plot, 5);
+	notebook = gog_object_get_editor (GOG_OBJECT (plot), dalloc, NULL);
+	check (notebook != NULL, "the box plot editor is built");
+	if (notebook != NULL) {
+		w = find_widget_named (notebook, "gap_spinner");
+		check (w != NULL, "the box plot editor has a gap spinner");
+		if (w != NULL) {
+			gtk_spin_button_set_value (GTK_SPIN_BUTTON (w), 100.);
+			g_object_get (plot, "gap-percentage", &i, NULL);
+			check (i == 100, "gap_spinner feeds gap-percentage "
+					 "(gog-boxplot.c:62)");
+		}
+		w = find_widget_named (notebook, "layout");
+		check (w != NULL, "the box plot editor has a layout combo");
+		if (w != NULL) {
+			gtk_combo_box_set_active (GTK_COMBO_BOX (w), 1);
+			g_object_get (plot, "vertical", &b, NULL);
+			check (b, "layout feeds vertical (gog-boxplot.c:68)");
+		}
+		w = find_widget_named (notebook, "show-outliers");
+		check (w != NULL, "the box plot editor has an outliers toggle");
+		if (w != NULL) {
+			gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w), TRUE);
+			g_object_get (plot, "outliers", &b, NULL);
+			check (b, "show-outliers feeds outliers "
+				  "(gog-boxplot.c:74)");
+		}
+		w = find_widget_named (notebook, "diameter");
+		check (w != NULL, "the box plot editor has a diameter spinner");
+		if (w != NULL) {
+			gtk_spin_button_set_value (GTK_SPIN_BUTTON (w), 50.);
+			g_object_get (plot, "radius-ratio", &d, NULL);
+			check_near (d, 0.25, 1e-9, "diameter feeds radius-ratio "
+						   "(gog-boxplot.c:98)");
+		}
+		w = find_widget_named (notebook, "before-grid");
+		check (w != NULL, "the box plot editor has a before-grid toggle");
+		if (w != NULL) {
+			gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w), TRUE);
+			g_object_get (plot, "before-grid", &b, NULL);
+			check (b, "before-grid feeds before-grid "
+				  "(gog-boxplot.c:104)");
+		}
+		g_object_ref_sink (notebook);
+		gtk_widget_destroy (notebook);
+		g_object_unref (notebook);
+	}
+	g_object_unref (graph);
+
+	/* Histogram.  */
+	graph = new_graph (250., 200.);
+	chart = graph_add_chart (graph);
+	plot = chart_add_plot (chart, "Statistics", "Histogram");
+	check (plot != NULL, "the Histogram plot type is registered");
+	if (plot != NULL) {
+		plot_add_synthetic_series (plot, 5);
+		notebook = gog_object_get_editor (GOG_OBJECT (plot), dalloc,
+						  NULL);
+		check (notebook != NULL, "the histogram editor is built");
+		if (notebook != NULL) {
+			w = find_widget_named (notebook, "vertical");
+			check (w != NULL, "the histogram editor has a vertical "
+					   "toggle");
+			if (w != NULL) {
+				gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w),
+							     FALSE);
+				g_object_get (plot, "vertical", &b, NULL);
+				check (!b, "vertical feeds vertical "
+					   "(gog-histogram.c:291)");
+			}
+			w = find_widget_named (notebook, "cumulative");
+			check (w != NULL, "the histogram editor has a cumulative "
+					   "toggle");
+			if (w != NULL) {
+				gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w),
+							     TRUE);
+				g_object_get (plot, "cumulative", &b, NULL);
+				check (b, "cumulative feeds cumulative "
+					  "(gog-histogram.c:302)");
+			}
+			w = find_widget_named (notebook, "before-grid");
+			check (w != NULL, "the histogram editor has a before-grid "
+					   "toggle");
+			if (w != NULL) {
+				gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w),
+							     TRUE);
+				g_object_get (plot, "before-grid", &b, NULL);
+				check (b, "before-grid feeds before-grid "
+					  "(gog-histogram.c:311)");
+			}
+			g_object_ref_sink (notebook);
+			gtk_widget_destroy (notebook);
+			g_object_unref (notebook);
+		}
+	}
+	g_object_unref (graph);
+
+	/* Double histogram.  The plugin registers the engine but does not
+	 * expose it through a plot type, so instantiate it by type name.  */
+	graph = new_graph (250., 200.);
+	chart = graph_add_chart (graph);
+	plot = chart_add_engine_plot (chart, "GogDoubleHistogramPlot");
+	check (plot != NULL, "the double histogram engine is registered");
+	if (plot != NULL) {
+		plot_add_synthetic_series (plot, 5);
+		notebook = gog_object_get_editor (GOG_OBJECT (plot), dalloc,
+						  NULL);
+		check (notebook != NULL, "the double histogram editor is built");
+		if (notebook != NULL) {
+			grid = find_widget_named (notebook,
+						  "double-histogram-prefs");
+			check (grid != NULL,
+			       "the double histogram editor has the category labels grid "
+			       "(gog-histogram.c:434)");
+			w = grid != NULL
+				? find_widget_of_type (grid, GTK_TYPE_SPIN_BUTTON,
+						       FALSE)
+				: NULL;
+			check (w != NULL,
+			       "the double histogram editor attaches its data editors");
+			g_object_ref_sink (notebook);
+			gtk_widget_destroy (notebook);
+			g_object_unref (notebook);
+		}
+	}
+	g_object_unref (graph);
+
+	/* Probability plot.  The details and distribution pages are built by
+	 * name, so build the editor directly to reach them.  */
+	graph = new_graph (250., 200.);
+	chart = graph_add_chart (graph);
+	plot = chart_add_plot (chart, "Statistics", "ProbabilityPlot");
+	check (plot != NULL, "the ProbabilityPlot plot type is registered");
+	if (plot != NULL) {
+		GOEditor *editor = go_editor_new ();
+		GODistribution *dist = NULL;
+
+		plot_add_synthetic_series (plot, 5);
+		go_editor_set_use_scrolled_window (editor, TRUE);
+		(GOG_OBJECT_GET_CLASS (GOG_OBJECT (plot))->populate_editor)
+			(GOG_OBJECT (plot), editor, dalloc, NULL);
+		w = go_editor_get_page (editor, "Details");
+		check (w != NULL, "the probability editor has a details page");
+		if (w != NULL) {
+			GtkWidget *toggle =
+				find_widget_of_type (w, GTK_TYPE_CHECK_BUTTON,
+						     TRUE);
+
+			check (toggle != NULL,
+			       "the details page has a data-as-Y toggle");
+			if (toggle != NULL) {
+				gtk_toggle_button_set_active (
+					GTK_TOGGLE_BUTTON (toggle), TRUE);
+				g_object_get (plot, "data-as-y-values", &b, NULL);
+				check (b, "the data-as-Y toggle feeds "
+					  "data-as-y-values "
+					  "(gog-probability-plot.c:57)");
+			}
+		}
+		w = go_editor_get_page (editor, "Distribution");
+		check (w != NULL, "the probability editor has a distribution "
+				  "page");
+		if (w != NULL) {
+			GtkWidget *combo =
+				find_widget_of_type (w, GTK_TYPE_COMBO_BOX,
+						     FALSE);
+
+			check (combo != NULL, "the distribution page has a "
+					      "distribution combo");
+			if (combo != NULL) {
+				gtk_combo_box_set_active (GTK_COMBO_BOX (combo),
+						  GO_DISTRIBUTION_WEIBULL);
+				g_object_get (plot, "distribution", &dist, NULL);
+				check (dist != NULL &&
+				       go_distribution_get_distribution_type (dist) ==
+				       GO_DISTRIBUTION_WEIBULL,
+				       "the distribution combo feeds "
+				       "distribution (go-distribution-prefs.c:46)");
+				if (dist != NULL) {
+					g_object_unref (dist);
+					dist = NULL;
+				}
+				/* Switching back hides the shape editor.  */
+				gtk_combo_box_set_active (GTK_COMBO_BOX (combo),
+						  GO_DISTRIBUTION_NORMAL);
+				g_object_get (plot, "distribution", &dist, NULL);
+				check (dist != NULL &&
+				       go_distribution_get_distribution_type (dist) ==
+				       GO_DISTRIBUTION_NORMAL,
+				       "the distribution combo follows the "
+				       "plot (go-distribution-prefs.c:46)");
+				if (dist != NULL)
+					g_object_unref (dist);
+			}
+		}
+		notebook = go_editor_get_notebook (editor);
+		g_object_ref_sink (notebook);
+		gtk_widget_destroy (notebook);
+		g_object_unref (notebook);
+		go_editor_free (editor);
+	}
+	g_object_unref (graph);
+
+	g_log_remove_handler (NULL, handler);
+	g_log_set_always_fatal (old_fatal);
+	check (criticals == 0, "the distrib editor sweep is quiet");
+
+	g_object_unref (dalloc);
+}
+
 #endif
 
 /* ------------------------------------------------------------------------- */
@@ -4654,6 +6435,16 @@ main (int argc, char **argv)
 		g_free (dirs);
 		have_plugins = g_hash_table_size ((GHashTable *)
 						  gog_plot_families ()) > 0;
+	}
+
+	/* Child mode: run only the trend-line engine sweep, in a process of
+	 * its own, so the on-demand plugin references it creates do not
+	 * outlive the shutdown regression test.  */
+	if (argc > 1 && g_strcmp0 (argv[1], "--trend-line-sweep") == 0) {
+		g_setenv ("GOFFICE_TEST_TREND_CHILD", "1", TRUE);
+		test_trend_line_engines ();
+		libgoffice_shutdown ();
+		return failures ? 1 : 0;
 	}
 
 	passes = g_string_new ("plugins");
@@ -4753,6 +6544,18 @@ main (int argc, char **argv)
 	test_graph_view_selection_restore ();
 	test_tool_move_object_offset ();
 
+	g_string_append (passes, ", api extras");
+	test_trend_line_engines ();
+	test_axis_api_extras ();
+	test_chart_plot_view_api ();
+	test_object_theme_label_api ();
+	test_color_and_misc_props ();
+	test_error_bars ();
+	test_boxed_and_misc_api ();
+	test_render_decorations ();
+	test_plot_view_probes ();
+	test_barcol_roles ();
+
 	if (have_display) {
 		g_string_append (passes, ", display");
 #ifdef GOFFICE_WITH_GTK
@@ -4763,6 +6566,10 @@ main (int argc, char **argv)
 		test_display_editor_get_page ();
 		test_display_guru_reorder ();
 		test_display_series_fill_sensitivity ();
+		test_display_editor_sweep ();
+		test_display_pie_editor ();
+		test_display_surface_editor ();
+		test_display_distrib_editor ();
 #endif
 	} else
 		skip ("graph display tests (no display connection)");

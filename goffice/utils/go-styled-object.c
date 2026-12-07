@@ -103,7 +103,7 @@ go_styled_object_get_type (void)
  *      g_object_unref (style);
  *  </programlisting>
  * </informalexample>
- * return value: %TRUE if new style may lead to change of object size, which
+ * Returns: %TRUE if new style may lead to change of object size, which
  * happens when changing font size for example.
  **/
 gboolean

@@ -369,24 +369,37 @@ pseudo_inverse_tests (void)
 
 /* ------------------------------------------------------------------------- */
 
-static int fft_criticals;
+static int expected_criticals;
 
 static void
-count_fft_critical (G_GNUC_UNUSED const gchar *domain,
-		    G_GNUC_UNUSED GLogLevelFlags level,
-		    G_GNUC_UNUSED const gchar *message,
-		    G_GNUC_UNUSED gpointer user_data)
+count_critical (G_GNUC_UNUSED const gchar *domain,
+		G_GNUC_UNUSED GLogLevelFlags level,
+		G_GNUC_UNUSED const gchar *message,
+		G_GNUC_UNUSED gpointer user_data)
 {
-	fft_criticals++;
+	expected_criticals++;
 }
+
+/* Run an expression that is expected to log exactly one critical and
+ * keep it from being fatal.  */
+#define EXPECT_CRITICAL(expr)						\
+	do {								\
+		GLogFunc old_handler;					\
+		GLogLevelFlags old_fatal;				\
+		int old_criticals = expected_criticals;			\
+									\
+		old_fatal = g_log_set_always_fatal (G_LOG_FATAL_MASK);	\
+		old_handler = g_log_set_default_handler (count_critical, NULL); \
+		(void)(expr);						\
+		g_log_set_default_handler (old_handler, NULL);		\
+		g_log_set_always_fatal (old_fatal);			\
+		g_assert (expected_criticals - old_criticals == 1);	\
+	} while (0)
 
 static void
 fft_invalid_n (int n)
 {
 	GOComplex in[16], *out = NULL;
-	GLogFunc old_handler;
-	GLogLevelFlags old_fatal;
-	int old_criticals = fft_criticals;
 	int i;
 
 	for (i = 0; i < 16; i++) {
@@ -394,13 +407,7 @@ fft_invalid_n (int n)
 		in[i].im = 0;
 	}
 
-	old_fatal = g_log_set_always_fatal (G_LOG_FATAL_MASK);
-	old_handler = g_log_set_default_handler (count_fft_critical, NULL);
-	go_fourier_fft (in, n, 1, &out, FALSE);
-	g_log_set_default_handler (old_handler, NULL);
-	g_log_set_always_fatal (old_fatal);
-
-	g_assert (fft_criticals - old_criticals == 1);
+	EXPECT_CRITICAL (go_fourier_fft (in, n, 1, &out, FALSE));
 	g_assert (out == NULL);
 }
 
@@ -642,6 +649,29 @@ cspline_tests (void)
 
 		go_cspline_destroy (sp);
 	}
+
+	/* The boxed type; g_boxed_copy goes through go_cspline_ref.  */
+	{
+		GType t = go_cspline_get_type ();
+		double x[] = { 0, 1, 2, 3, 4 }, y[] = { 0, 1, 4, 9, 16 };
+		GOCSpline *sp, *copy;
+
+		g_assert (t != 0);
+		sp = go_cspline_init (x, y, 5, GO_CSPLINE_CUBIC, 0, 0);
+		g_assert (sp != NULL);
+		copy = g_boxed_copy (t, sp);
+		g_assert (copy == sp);
+		g_assert (sp->ref_count == 2);
+		go_cspline_destroy (copy);
+		g_assert (sp->ref_count == 1);
+		go_cspline_destroy (sp);
+#ifdef GOFFICE_WITH_LONG_DOUBLE
+		g_assert (go_csplinel_get_type () != 0);
+#endif
+#ifdef GOFFICE_WITH_DECIMAL64
+		g_assert (go_csplineD_get_type () != 0);
+#endif
+	}
 }
 
 /* ------------------------------------------------------------------------- */
@@ -705,6 +735,20 @@ range_fractile_tests (void)
 	g_assert (res == 2);
 	g_assert (go_range_median_inter (xs, 3, &res) == 0);
 	g_assert (res == 2);
+
+	/* The sorted and sorting variants.  */
+	{
+		double sorted[] = { 1, 2, 3 };
+		double unsorted[] = { 3, 1, 2 };
+
+		g_assert (go_range_median_inter_sorted (sorted, 3, &res) == 0);
+		g_assert (res == 2);
+		g_assert (go_range_median_inter_sorted (sorted, 0, &res) != 0);
+		g_assert (go_range_median_inter_nonconst (unsorted, 3, &res) == 0);
+		g_assert (res == 2);
+		g_assert (unsorted[0] == 1 && unsorted[1] == 2 && unsorted[2] == 3);
+		g_assert (go_range_median_inter_nonconst (unsorted, -1, &res) != 0);
+	}
 }
 
 static void
@@ -723,6 +767,24 @@ distribution_type_tests (void)
 }
 
 /* ------------------------------------------------------------------------- */
+
+/* Check the full Payne-Hanek path for large arguments against libm's own
+ * argument reduction: for a correct reduction,
+ * sin(x) == sin(xr + k*pi/2^e).  */
+static void
+reduce_pi_large (double x, int e)
+{
+	int k = 0;
+	double xr = go_reduce_pi (x, e, &k);
+	double bound = M_PI / (1 << (e + 1)) + 1e-12;
+	double got = sin (x);
+	double want = sin (xr + k * (M_PI / (1 << e)));
+
+	g_printerr ("reduce_pi (%.17g, %d) = %.17g, k = %d\n", x, e, xr, k);
+	g_assert (!isnan (xr));
+	g_assert (fabs (xr) <= bound);
+	g_assert (fabs (got - want) < 1e-12);
+}
 
 static void
 basic_math_tests (void)
@@ -767,6 +829,14 @@ basic_math_tests (void)
 	g_assert (go_pow (10, 308) == go_pow10 (308));
 	g_assert (go_pow (2, 10) == 1024);
 	g_assert (fabs (go_pow (2, 0.5) - M_SQRT2) < 1e-15);
+
+	/* go_log10.  */
+	g_assert (fabs (go_log10 (1000) - 3) < 1e-15);
+	g_assert (fabs (go_log10 (2) - log10 (2)) < 1e-15);
+	g_assert (go_log10 (go_pinf) == go_pinf);
+#ifdef GOFFICE_WITH_LONG_DOUBLE
+	g_assert (fabs (go_log10l (100) - 2) < 1e-15);
+#endif
 
 	/* go_rint.  */
 #ifdef HAVE_RINT
@@ -816,6 +886,13 @@ basic_math_tests (void)
 		xr = go_reduce_pi (go_pinf, 0, &k);
 		g_assert (isnan (xr) && k == 0);
 	}
+
+	/* Large arguments use the full Payne-Hanek reduction.  */
+	reduce_pi_large (134217728.5, 0);
+	reduce_pi_large (1e20, 0);
+	reduce_pi_large (-1e20, 0);
+	reduce_pi_large (123456789.3, 4);
+	reduce_pi_large (1e20, 8);
 
 	/* Continued fractions and Stern-Brocot trees.  */
 	{
@@ -966,6 +1043,12 @@ accumulator_tests (void)
 
 	go_accumulator_free (acc);
 	go_accumulator_end (state);
+
+	/* Runtime capability checks.  */
+	g_assert (go_quad_functional () == go_accumulator_functional ());
+#ifdef GOFFICE_WITH_LONG_DOUBLE
+	g_assert (go_quad_functionall () == go_accumulator_functionall ());
+#endif
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1122,6 +1205,437 @@ matrix3x3_tests (void)
 
 /* ------------------------------------------------------------------------- */
 
+#if !defined(GOFFICE_WITH_LONG_DOUBLE)
+/* Defined in go-complex.c for introspection only.  */
+GType go_complexl_get_type (void);
+#endif
+#if !defined(GOFFICE_WITH_DECIMAL64)
+/* Defined in go-complex.c for introspection only.  */
+GType go_complexD_get_type (void);
+#endif
+
+static void
+complex_type_tests (void)
+{
+	/* The ordinary boxed type.  */
+	{
+		GType t = go_complex_get_type ();
+		GOComplex c, *copy;
+
+		g_assert (t != 0);
+		c.re = 1; c.im = 2;
+		copy = g_boxed_copy (t, &c);
+		g_assert (copy != NULL && copy->re == 1 && copy->im == 2);
+		g_boxed_free (t, copy);
+	}
+
+	/* Without the number system the getter is an introspection
+	 * stub returning 0.  */
+#ifdef GOFFICE_WITH_LONG_DOUBLE
+	g_assert (go_complexl_get_type () != 0);
+#else
+	g_assert (go_complexl_get_type () == 0);
+#endif
+#ifdef GOFFICE_WITH_DECIMAL64
+	g_assert (go_complexD_get_type () != 0);
+#else
+	g_assert (go_complexD_get_type () == 0);
+#endif
+}
+
+/* ------------------------------------------------------------------------- */
+
+static GORegressionResult
+regression_line_model (double *x, double *p, double *f)
+{
+	*f = p[0] * x[0] + p[1];
+	return GO_REG_ok;
+}
+
+static GORegressionResult
+regression_failing_model (G_GNUC_UNUSED double *x, G_GNUC_UNUSED double *p,
+			  G_GNUC_UNUSED double *f)
+{
+	return GO_REG_invalid_data;
+}
+
+static void
+regression_tests (void)
+{
+	/* The boxed type; g_boxed_copy goes through go_regression_stat_ref.  */
+	{
+		GType t = go_regression_stat_get_type ();
+		go_regression_stat_t *st = go_regression_stat_new ();
+		go_regression_stat_t *copy;
+
+		g_assert (t != 0);
+		copy = g_boxed_copy (t, st);
+		g_assert (copy == st);
+		g_assert (st->ref_count == 2);
+		go_regression_stat_destroy (copy);
+		g_assert (st->ref_count == 1);
+		go_regression_stat_destroy (st);
+#ifdef GOFFICE_WITH_LONG_DOUBLE
+		g_assert (go_regression_statl_get_type () != 0);
+#endif
+#ifdef GOFFICE_WITH_DECIMAL64
+		g_assert (go_regression_statD_get_type () != 0);
+#endif
+	}
+
+	/* Perfect fit to y = 1 + 2x, with statistics.  */
+	{
+		double x[] = { 1, 2, 3, 4, 5 };
+		double y[] = { 3, 5, 7, 9, 11 };
+		double *xss[] = { x };
+		double res[2];
+		go_regression_stat_t *st = go_regression_stat_new ();
+		GORegressionResult rc;
+
+		rc = go_linear_regression (xss, 1, y, 5, TRUE, res, st);
+		g_assert (rc == GO_REG_ok);
+		g_assert (fabs (res[0] - 1) < 1e-12);
+		g_assert (fabs (res[1] - 2) < 1e-12);
+		g_assert (fabs (st->sqr_r - 1) < 1e-12);
+		g_assert (st->df_reg == 1 && st->df_resid == 3 && st->df_total == 4);
+		g_assert (fabs (st->ss_total - 40) < 1e-12);
+		g_assert (fabs (st->ss_resid) < 1e-12);
+		g_assert (fabs (st->xbar[0] - 1) < 1e-12);
+		g_assert (fabs (st->ybar - 7) < 1e-12);
+		g_assert (st->F == go_pinf);
+		g_assert (st->se[0] == 0 && st->se[1] == 0);
+		g_assert (st->t[1] == go_pinf);
+		go_regression_stat_destroy (st);
+
+		/* Forced through the origin: y = 125/55 x.  */
+		rc = go_linear_regression (xss, 1, y, 5, FALSE, res, NULL);
+		g_assert (rc == GO_REG_ok);
+		g_assert (res[0] == 0);
+		g_assert (fabs (res[1] - 125.0 / 55) < 1e-12);
+	}
+
+	/* Two independent variables: y = 1 + 2 x1 + 3 x2.  */
+	{
+		double x1[] = { 1, 2, 3, 4 }, x2[] = { 0, 1, 0, 1 };
+		double *xss[] = { x1, x2 };
+		double y[] = { 3, 8, 7, 12 };
+		double res[3];
+		GORegressionResult rc = go_linear_regression (xss, 2, y, 4, TRUE, res, NULL);
+
+		g_assert (rc == GO_REG_ok);
+		g_assert (fabs (res[0] - 1) < 1e-12);
+		g_assert (fabs (res[1] - 2) < 1e-12);
+		g_assert (fabs (res[2] - 3) < 1e-12);
+	}
+
+	/* Invalid dimensions are reported, not crashed on.  */
+	{
+		double x[] = { 1, 2, 3, 4, 5 };
+		double y[] = { 3, 5, 7, 9, 11 };
+		double *xss[] = { x };
+		double res[2];
+		GORegressionResult rc;
+
+		EXPECT_CRITICAL (rc = go_linear_regression (xss, 0, y, 5, TRUE, res, NULL));
+		g_assert (rc == GO_REG_invalid_dimensions);
+		EXPECT_CRITICAL (rc = go_linear_regression (xss, 1, y, 0, TRUE, res, NULL));
+		g_assert (rc == GO_REG_invalid_dimensions);
+	}
+
+	/* Leverage: every diagonal entry is 2/3 here.  */
+	{
+		double A[3][2] = { { 1, 0 }, { 0, 1 }, { 1, 1 } };
+		double *Ap[3] = { A[0], A[1], A[2] };
+		double d[3];
+		GORegressionResult rc = go_linear_regression_leverage (Ap, d, 3, 2);
+		int i;
+
+		g_assert (rc == GO_REG_ok);
+		for (i = 0; i < 3; i++)
+			g_assert (fabs (d[i] - 2.0 / 3) < 1e-12);
+	}
+
+	/* Exponential regression: y = 3 * 2^x.  */
+	{
+		double x[] = { 1, 2, 3, 4 };
+		double y[] = { 6, 12, 24, 48 };
+		double y0[] = { 2, 4, 8, 16 };
+		double *xss[] = { x };
+		double res[2];
+		GORegressionResult rc;
+
+		rc = go_exponential_regression (xss, 1, y, 4, TRUE, res, NULL);
+		g_assert (rc == GO_REG_ok);
+		g_assert (fabs (res[0] - 3) < 1e-10);
+		g_assert (fabs (res[1] - 2) < 1e-10);
+
+		rc = go_exponential_regression_as_log (xss, 1, y, 4, TRUE, res, NULL);
+		g_assert (rc == GO_REG_ok);
+		g_assert (fabs (res[0] - log (3.0)) < 1e-10);
+		g_assert (fabs (res[1] - log (2.0)) < 1e-10);
+
+		rc = go_exponential_regression (xss, 1, y0, 4, FALSE, res, NULL);
+		g_assert (rc == GO_REG_ok);
+		g_assert (res[0] == 1);
+		g_assert (fabs (res[1] - 2) < 1e-10);
+
+		rc = go_exponential_regression_as_log (xss, 1, y0, 4, FALSE, res, NULL);
+		g_assert (rc == GO_REG_ok);
+		g_assert (res[0] == 0);
+		g_assert (fabs (res[1] - log (2.0)) < 1e-10);
+	}
+
+	/* Logarithmic regression: y = 1 + 2 ln x.  */
+	{
+		double x[] = { 1, 2, 3, 4 };
+		double *xss[] = { x };
+		double y[4], res[2];
+		int i;
+		GORegressionResult rc;
+
+		for (i = 0; i < 4; i++)
+			y[i] = 1 + 2 * log (x[i]);
+		rc = go_logarithmic_regression (xss, 1, y, 4, TRUE, res, NULL);
+		g_assert (rc == GO_REG_ok);
+		g_assert (fabs (res[0] - 1) < 1e-10);
+		g_assert (fabs (res[1] - 2) < 1e-10);
+	}
+
+	/* Power regression: y = 3 x^2, coefficients in log space.  */
+	{
+		double x[] = { 1, 2, 4, 8 };
+		double *xss[] = { x };
+		double y[] = { 3, 12, 48, 192 };
+		double res[2];
+		GORegressionResult rc = go_power_regression (xss, 1, y, 4, TRUE, res, NULL);
+
+		g_assert (rc == GO_REG_ok);
+		g_assert (fabs (res[0] - log (3.0)) < 1e-10);
+		g_assert (fabs (res[1] - 2) < 1e-10);
+	}
+
+	/* Two-parameter log fit, and its mirror.  */
+	{
+		double x[] = { 0.5, 1, 2, 4 }, y[4], res[5];
+		double xm[] = { 4, 5, 6, 7 }, ym[4];
+		double yc[] = { 1, 1, 1, 1 };
+		double xc[] = { 2, 2, 2, 2 };
+		double x2[] = { 1, 2, 3 }, y2[] = { 1, 2, 1 };
+		double x2b[] = { 1, 2, 1 };
+		int i;
+		GORegressionResult rc;
+
+		for (i = 0; i < 4; i++)
+			y[i] = 1 + 2 * log (x[i]);
+		rc = go_logarithmic_fit (x, y, 4, res);
+		g_assert (rc == GO_REG_ok);
+		g_assert (res[0] == 1);
+		g_assert (fabs (res[1] - 1) < 1e-9);
+		g_assert (fabs (res[2] - 2) < 1e-9);
+		g_assert (fabs (res[3]) < 1e-9);
+		g_assert (res[4] < 1e-12);
+
+		for (i = 0; i < 4; i++)
+			ym[i] = 1 + 2 * log (10 - xm[i]);
+		rc = go_logarithmic_fit (xm, ym, 4, res);
+		g_assert (rc == GO_REG_ok);
+		g_assert (res[0] == -1);
+		g_assert (fabs (res[1] - 1) < 1e-9);
+		g_assert (fabs (res[2] - 2) < 1e-9);
+		g_assert (fabs (res[3] - 10) < 1e-9);
+		g_assert (res[4] < 1e-12);
+
+		/* Not enough points, constant y, constant x, too few
+		 * distinct points.  */
+		EXPECT_CRITICAL (rc = go_logarithmic_fit (x, y, 2, res));
+		g_assert (rc == GO_REG_invalid_dimensions);
+		EXPECT_CRITICAL (rc = go_logarithmic_fit (x, yc, 4, res));
+		g_assert (rc == GO_REG_invalid_data);
+		EXPECT_CRITICAL (rc = go_logarithmic_fit (xc, y, 4, res));
+		g_assert (rc == GO_REG_invalid_data);
+		EXPECT_CRITICAL (rc = go_logarithmic_fit (x2, y2, 3, res));
+		g_assert (rc == GO_REG_invalid_data);
+		EXPECT_CRITICAL (rc = go_logarithmic_fit (x2b, y, 3, res));
+		g_assert (rc == GO_REG_invalid_data);
+	}
+
+	/* Non-linear regression.  The engine is deprecated; see the
+	 * function contract.  It does not fully converge, but everything
+	 * must stay finite.  */
+	{
+		double xv0[] = { 1 }, xv1[] = { 2 }, xv2[] = { 3 };
+		double xv3[] = { 4 }, xv4[] = { 5 };
+		double *x[] = { xv0, xv1, xv2, xv3, xv4 };
+		double y[] = { 3, 5, 7, 9, 11 };
+		double sigmas[] = { 1, 1, 1, 1, 1 };
+		double par[2], errors[2], chi;
+		GORegressionResult rc;
+
+		G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+		par[0] = 1; par[1] = 1;
+		rc = go_non_linear_regression (regression_line_model, x, par, y,
+					       NULL, 5, 2, &chi, errors);
+		g_assert (rc == GO_REG_ok);
+		g_assert (isfinite (par[0]) && isfinite (par[1]));
+		g_assert (isfinite (chi) && chi >= 0);
+		g_assert (isfinite (errors[0]) && isfinite (errors[1]));
+
+		par[0] = 1; par[1] = 1;
+		rc = go_non_linear_regression (regression_line_model, x, par, y,
+					       sigmas, 5, 2, &chi, errors);
+		g_assert (rc == GO_REG_ok);
+		g_assert (isfinite (chi));
+
+		rc = go_non_linear_regression (regression_failing_model, x, par, y,
+					       NULL, 5, 2, &chi, errors);
+		G_GNUC_END_IGNORE_DEPRECATIONS
+		g_assert (rc == GO_REG_invalid_data);
+	}
+
+	/* Linear solves and matrix inversion.  */
+	{
+		double A[2][2] = { { 2, 1 }, { 1, 3 } };
+		double *Ap[2] = { A[0], A[1] };
+		double B[2][2] = { { 1, 0 }, { 0, 1 } };
+		double *Bp[2] = { B[0], B[1] };
+		double A1[1][1] = { { 4 } };
+		double *A1p[1] = { A1[0] };
+		double b[2] = { 5, 10 }, x[2];
+		double b1[1] = { 8 }, x1[1];
+		double M[2][2] = { { 4, 2 }, { 1, 3 } };
+		double *Mp[2] = { M[0], M[1] };
+		double S[2][2] = { { 1, 2 }, { 2, 4 } };
+		double *Sp[2] = { S[0], S[1] };
+		GORegressionResult rc;
+
+		g_assert (go_linear_solve (Ap, b, 0, x) == GO_REG_not_enough_data);
+
+		rc = go_linear_solve (Ap, b, 2, x);
+		g_assert (rc == GO_REG_ok);
+		g_assert (fabs (x[0] - 1) < 1e-12);
+		g_assert (fabs (x[1] - 3) < 1e-12);
+
+		/* The n == 1 shortcut.  */
+		rc = go_linear_solve (A1p, b1, 1, x1);
+		g_assert (rc == GO_REG_ok && fabs (x1[0] - 2) < 1e-12);
+
+		/* Two right-hand sides; A * A^-1 = I.  */
+		rc = go_linear_solve_multiple (Ap, Bp, 2, 2);
+		g_assert (rc == GO_REG_ok);
+		g_assert (fabs (B[0][0] - 0.6) < 1e-12 && fabs (B[0][1] + 0.2) < 1e-12);
+		g_assert (fabs (B[1][0] + 0.2) < 1e-12 && fabs (B[1][1] - 0.4) < 1e-12);
+
+		g_assert (fabs (go_matrix_determinant (Mp, 2) - 10) < 1e-12);
+		g_assert (go_matrix_determinant (Mp, 0) == 0);
+		g_assert (go_matrix_invert (Mp, 2));
+		g_assert (fabs (M[0][0] - 0.3) < 1e-12 && fabs (M[0][1] + 0.2) < 1e-12);
+		g_assert (fabs (M[1][0] + 0.1) < 1e-12 && fabs (M[1][1] - 0.4) < 1e-12);
+
+		/* Singular: reported and left alone.  */
+		g_assert (!go_matrix_invert (Sp, 2));
+		g_assert (S[0][0] == 1 && S[0][1] == 2 && S[1][0] == 2 && S[1][1] == 4);
+		g_assert (fabs (go_matrix_determinant (Sp, 2)) < 1e-12);
+	}
+}
+
+/* ------------------------------------------------------------------------- */
+
+static void
+quad_matrix_tests (void)
+{
+	/* go_quad_matrix_fwd_solve solves R^T x = b.  */
+	{
+		GOQuadMatrix *R = go_quad_matrix_new (2, 2);
+		GOQuad b[2], x[2];
+		gboolean error;
+
+		go_quad_init (&R->data[0][0], 2);
+		go_quad_init (&R->data[0][1], 1);
+		go_quad_init (&R->data[1][0], 0);
+		go_quad_init (&R->data[1][1], 3);
+		go_quad_init (&b[0], 5);
+		go_quad_init (&b[1], 6);
+
+		error = go_quad_matrix_fwd_solve (R, x, b, FALSE);
+		g_assert (!error);
+		g_assert (fabs (go_quad_value (&x[0]) - 2.5) < 1e-12);
+		g_assert (fabs (go_quad_value (&x[1]) - 7.0 / 6) < 1e-12);
+
+		/* A zero on the diagonal is degenerate.  */
+		go_quad_init (&R->data[1][1], 0);
+		error = go_quad_matrix_fwd_solve (R, x, b, FALSE);
+		g_assert (error);
+		g_assert (fabs (go_quad_value (&x[0]) - 2.5) < 1e-12);
+		g_assert (go_quad_value (&x[1]) == 0);
+		error = go_quad_matrix_fwd_solve (R, x, b, TRUE);
+		g_assert (!error);
+		g_assert (fabs (go_quad_value (&x[0]) - 2.5) < 1e-12);
+		g_assert (go_quad_value (&x[1]) == 0);
+
+		go_quad_matrix_free (R);
+	}
+
+	/* QR decomposition: determinant and degeneracy marking.  */
+	{
+		GOQuadMatrix *A = go_quad_matrix_new (2, 2);
+		GOQuadQR *qr, *qr2;
+		GOQuad det;
+
+		go_quad_init (&A->data[0][0], 4);
+		go_quad_init (&A->data[0][1], 2);
+		go_quad_init (&A->data[1][0], 1);
+		go_quad_init (&A->data[1][1], 3);
+
+		qr = go_quad_qr_new (A);
+		g_assert (qr != NULL);
+		go_quad_qr_determinant (qr, &det);
+		g_assert (fabs (go_quad_value (&det) - 10) < 1e-10);
+
+		qr2 = go_quad_qr_new (A);
+		g_assert (qr2 != NULL);
+		EXPECT_CRITICAL (go_quad_qr_mark_degenerate (qr2, 5));
+		go_quad_qr_mark_degenerate (qr2, 0);
+		go_quad_qr_determinant (qr2, &det);
+		g_assert (go_quad_value (&det) == 0);
+		go_quad_qr_free (qr2);
+		go_quad_qr_free (qr);
+		go_quad_matrix_free (A);
+	}
+}
+
+/* ------------------------------------------------------------------------- */
+
+static void
+distribution_property_tests (void)
+{
+	GODistribution *dist;
+	double v;
+
+	/* The base class handles location and scale.  */
+	dist = go_distribution_new (GO_DISTRIBUTION_NORMAL);
+	g_object_set (dist, "location", 3.5, "scale", 2.5, NULL);
+	g_object_get (dist, "location", &v, NULL);
+	g_assert (v == 3.5);
+	g_object_get (dist, "scale", &v, NULL);
+	g_assert (v == 2.5);
+	g_object_unref (dist);
+
+	/* Weibull and log-normal add their own shape parameter.  */
+	dist = go_distribution_new (GO_DISTRIBUTION_WEIBULL);
+	g_object_set (dist, "shape", 2.5, NULL);
+	g_object_get (dist, "shape", &v, NULL);
+	g_assert (v == 2.5);
+	g_object_unref (dist);
+
+	dist = go_distribution_new (GO_DISTRIBUTION_LOGNORMAL);
+	g_object_set (dist, "shape", 0.75, NULL);
+	g_object_get (dist, "shape", &v, NULL);
+	g_assert (v == 0.75);
+	g_object_unref (dist);
+}
+
+/* ------------------------------------------------------------------------- */
+
 int
 main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char **argv)
 {
@@ -1142,6 +1656,10 @@ main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char **argv)
 	accumulator_tests ();
 	distribution_tests ();
 	distribution_type_tests ();
+	distribution_property_tests ();
+	complex_type_tests ();
+	regression_tests ();
+	quad_matrix_tests ();
 
 	libgoffice_shutdown ();
 

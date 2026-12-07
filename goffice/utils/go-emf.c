@@ -68,11 +68,12 @@ static void load_wmf_as_pixbuf (GOImage *image, guint8 const *data, size_t lengt
 		gdk_pixbuf_loader_close (loader, NULL);
 		if (ret)
 			image->pixbuf = gdk_pixbuf_loader_get_pixbuf (loader);
-		if (image->pixbuf)
+		if (image->pixbuf) {
 			g_object_ref (image->pixbuf);
+			image->width = gdk_pixbuf_get_width (image->pixbuf);
+			image->height = gdk_pixbuf_get_height (image->pixbuf);
+		}
 		g_object_unref (loader);
-		image->width = gdk_pixbuf_get_width (image->pixbuf);
-		image->height = gdk_pixbuf_get_height (image->pixbuf);
 	}
 #endif
 }
@@ -212,6 +213,9 @@ go_emf_get_canvas (GOEmf *emf)
 
 	canvas = GOC_CANVAS (g_object_new (GOC_TYPE_CANVAS, NULL));
 	goc_item_copy ((GocItem *) goc_canvas_get_root (canvas), (GocItem *) emf->group);
+	/* GocCanvas derives from GtkLayout and is thus initially unowned;
+	 * sink the floating reference to honour the transfer-full contract. */
+	g_object_ref_sink (canvas);
 	return (GObject *) canvas;
 }
 

@@ -90,7 +90,7 @@ go_gradient_dir_from_str (char const *name)
  * go_gradient_dir_as_str:
  * @dir: #GOGradientDirection
  *
- * Returns: the string representation of @dir.
+ * Returns: (transfer none): the string representation of @dir.
  **/
 char const *
 go_gradient_dir_as_str (GOGradientDirection dir)

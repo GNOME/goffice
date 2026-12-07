@@ -641,6 +641,8 @@ go_string_get_type (void)
 /**
  * go_string_get_len:
  * @gstr: string.
+ *
+ * Returns: the length of @gstr in bytes.
  **/
 guint32
 go_string_get_len (GOString const *gstr)
@@ -695,6 +697,9 @@ go_string_equal_ignorecase (gconstpointer gstr_a, gconstpointer gstr_b)
  * go_string_equal_rich:
  * @gstr_a: string.
  * @gstr_b: string.
+ *
+ * Returns: %TRUE if the two strings are equal, including any rich text
+ * attributes.
  **/
 gboolean
 go_string_equal_rich (gconstpointer gstr_a, gconstpointer gstr_b)

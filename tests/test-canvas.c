@@ -31,13 +31,16 @@
 #include <goffice/goffice-config.h>
 #include <goffice/goffice.h>
 #include <goffice/canvas/goffice-canvas.h>
+#include <goffice/data/go-data-simple.h>
 
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 static int failures;
 static int skips;
 static gboolean have_display = TRUE;
+static gboolean have_plugins = FALSE;
 
 /* ------------------------------------------------------------------------- */
 
@@ -193,6 +196,15 @@ group_order_is (GocGroup *group, GocItem **items, unsigned n)
 
 	g_ptr_array_unref (children);
 	return ok;
+}
+
+/* Run every ready main-context source, including the resize idles that
+ * gtk_events_pending()/gtk_main_iteration() alone do not reach.  */
+static void
+flush_main (void)
+{
+	while (g_main_context_iteration (NULL, FALSE))
+		;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -464,6 +476,29 @@ stubborn_item_class_init (StubbornItemClass *klass)
 	((GObjectClass *) klass)->dispose = stubborn_item_dispose;
 }
 
+/* A concrete styled item that deliberately does not override init_style,
+ * so the default GocStyledItem handler is reachable.  */
+typedef struct {
+	GocStyledItem base;
+} PlainStyledItem;
+
+typedef GocStyledItemClass PlainStyledItemClass;
+
+static void plain_styled_item_class_init (PlainStyledItemClass *klass);
+static void plain_styled_item_init (PlainStyledItem *item);
+GType plain_styled_item_get_type (void);
+G_DEFINE_TYPE (PlainStyledItem, plain_styled_item, GOC_TYPE_STYLED_ITEM)
+
+static void
+plain_styled_item_class_init (G_GNUC_UNUSED PlainStyledItemClass *klass)
+{
+}
+
+static void
+plain_styled_item_init (G_GNUC_UNUSED PlainStyledItem *item)
+{
+}
+
 /* ------------------------------------------------------------------------- */
 
 static void
@@ -555,6 +590,14 @@ test_groups (void)
 	inner = goc_group_new (outer);
 	g_object_set (outer, "x", 10., "y", 20., NULL);
 	g_object_set (inner, "x", 5., "y", 6., NULL);
+	{
+		double got_x, got_y;
+
+		g_object_get (outer, "x", &got_x, "y", &got_y, NULL);
+		CHECK (got_x == 10. && got_y == 20.);
+		g_object_get (inner, "x", &got_x, "y", &got_y, NULL);
+		CHECK (got_x == 5. && got_y == 6.);
+	}
 	line = goc_item_new (inner, GOC_TYPE_LINE,
 			     "x0", 0., "y0", 0., "x1", 10., "y1", 10., NULL);
 	set_line_style (line, 2., CAIRO_LINE_CAP_BUTT);
@@ -748,6 +791,62 @@ test_groups (void)
 	}
 
 	/* The root owns `sub' and everything below it.  */
+	goc_group_clear (root);
+	g_object_unref (root);
+}
+
+/* ------------------------------------------------------------------------- */
+
+static void
+test_styled_items (void)
+{
+	GocGroup *root = new_group (NULL);
+	GocItem *rect;
+	GOStyle *style = NULL;
+	gboolean scale = TRUE;
+
+	rect = goc_item_new (root, GOC_TYPE_RECTANGLE,
+			     "x", 1., "y", 2., "width", 3., "height", 4., NULL);
+
+	/* goc_styled_item_get_property, through the object properties.  */
+	g_object_get (rect, "style", &style, "scale-line-width", &scale, NULL);
+	CHECK (style != NULL);
+	CHECK (style == go_styled_object_get_style (GO_STYLED_OBJECT (rect)));
+	if (style != NULL)
+		g_object_unref (style);
+	CHECK (scale);
+
+	g_object_set (rect, "scale-line-width", FALSE, NULL);
+	g_object_get (rect, "scale-line-width", &scale, NULL);
+	CHECK (!scale);
+
+	/* goc_styled_item_get_auto_style returns a new style with the auto
+	 * fields forced on.  */
+	style = go_styled_object_get_auto_style (GO_STYLED_OBJECT (rect));
+	CHECK (style != NULL);
+	CHECK (style != go_styled_object_get_style (GO_STYLED_OBJECT (rect)));
+	if (style != NULL) {
+		CHECK (style->fill.auto_type);
+		CHECK (style->line.auto_dash);
+		CHECK (style->line.auto_color);
+		g_object_unref (style);
+	}
+
+	/* The default goc_styled_item_init_style handler is only reachable
+	 * from a subclass that does not override it.  */
+	{
+		PlainStyledItem *plain =
+			g_object_new (plain_styled_item_get_type (), NULL);
+		GOStyle *sty = go_style_new ();
+
+		sty->interesting_fields = 0;
+		g_object_set (plain, "style", sty, NULL);
+		g_object_unref (sty);
+		CHECK (go_styled_object_get_style (GO_STYLED_OBJECT (plain))->interesting_fields ==
+		       (GO_STYLE_OUTLINE | GO_STYLE_FILL));
+		g_object_unref (plain);
+	}
+
 	goc_group_clear (root);
 	g_object_unref (root);
 }
@@ -1410,6 +1509,21 @@ test_polygon (void)
 	goc_points_unref (pts);
 	CHECK (GOC_POLYGON (poly)->nb_points == 4);
 
+	/* Property getters.  */
+	{
+		GocPoints *got_pts = NULL;
+		gboolean got_spline = TRUE, got_rule = TRUE;
+
+		g_object_get (poly, "points", &got_pts, "use-spline", &got_spline,
+			      "fill-rule", &got_rule, NULL);
+		CHECK (got_pts != NULL && got_pts->n == 4);
+		if (got_pts != NULL) {
+			CHECK (got_pts->points[1].x == 10. && got_pts->points[3].y == 10.);
+			g_boxed_free (GOC_TYPE_POINTS, got_pts);
+		}
+		CHECK (!got_spline && !got_rule);
+	}
+
 	/* Fill only: bounds are the vertex box.  */
 	set_fill_style (poly, GO_COLOR_RED);
 	check_bounds (poly, 0., 0., 10., 10., "polygon bounds, fill only");
@@ -1464,6 +1578,66 @@ test_polygon (void)
 		CHECK (goc_item_distance (empty, 1., 1., &near) == 20.);
 	}
 
+	/* goc_polygon_copy keeps the vertices and the sub-path sizes.  */
+	{
+		GocItem *src = goc_item_new (root, GOC_TYPE_POLYGON, NULL);
+		GocPoints *sp = goc_points_new (7);
+		GocIntArray *sizes = goc_int_array_new (1);
+		GocItem *pdup;
+		unsigned i;
+
+		for (i = 0; i < 7; i++) {
+			sp->points[i].x = (double) i;
+			sp->points[i].y = (double) (i % 2);
+		}
+		sizes->vals[0] = 4;
+		g_object_set (src, "points", sp, "sizes", sizes,
+			      "fill-rule", TRUE, NULL);
+		goc_points_unref (sp);
+		goc_int_array_unref (sizes);
+		CHECK (GOC_POLYGON (src)->nb_sizes == 1);
+		{
+			GocIntArray *got_sizes = NULL;
+			gboolean got_spline = TRUE, got_rule = FALSE;
+
+			g_object_get (src, "sizes", &got_sizes,
+				      "use-spline", &got_spline,
+				      "fill-rule", &got_rule, NULL);
+			CHECK (got_sizes != NULL && got_sizes->n == 1 &&
+			       got_sizes->vals[0] == 4);
+			if (got_sizes != NULL)
+				g_boxed_free (GOC_TYPE_INT_ARRAY, got_sizes);
+			CHECK (!got_spline && got_rule);
+		}
+
+		pdup = goc_item_duplicate (src, root);
+		CHECK (pdup != NULL && GOC_IS_POLYGON (pdup));
+		if (pdup != NULL) {
+			CHECK (GOC_POLYGON (pdup)->nb_points == 7);
+			CHECK (GOC_POLYGON (pdup)->nb_sizes == 1);
+			CHECK (GOC_POLYGON (pdup)->sizes != NULL &&
+			       GOC_POLYGON (pdup)->sizes[0] == 4);
+			CHECK (GOC_POLYGON (pdup)->fill_rule);
+			CHECK (GOC_POLYGON (pdup)->points[6].x == 6.);
+		}
+	}
+
+	/* Draw smoke test.  */
+	set_fill_style (poly, GO_COLOR_RED);
+	{
+		cairo_surface_t *surface =
+			cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 20, 20);
+		cairo_t *cr = cairo_create (surface);
+
+		cairo_set_source_rgb (cr, 1., 1., 1.);
+		cairo_paint (cr);
+		goc_item_draw (poly, cr);
+		check_pixel (surface, 5, 5, 255, 0, 0, 60, "polygon fill draw");
+		check_pixel_white (surface, 17, 17, "polygon draw outside");
+		cairo_destroy (cr);
+		cairo_surface_destroy (surface);
+	}
+
 	g_object_unref (root);
 }
 
@@ -1483,9 +1657,16 @@ test_text (void)
 	/* Empty text: inverted bounds, not a box at the origin.  */
 	{
 		GocItem *empty = goc_item_new (root, GOC_TYPE_TEXT, NULL);
+		char *got_text = NULL;
+		PangoAttrList *got_attrs = NULL;
+
 		goc_item_get_bounds (empty, &x0, &y0, &x1, &y1);
 		CHECK (x0 == G_MAXDOUBLE && y0 == G_MAXDOUBLE);
 		CHECK (x1 == -G_MAXDOUBLE && y1 == -G_MAXDOUBLE);
+
+		g_object_get (empty, "text", &got_text, "attributes", &got_attrs, NULL);
+		CHECK (got_text == NULL && got_attrs == NULL);
+		g_free (got_text);
 	}
 
 	text = GOC_TEXT (goc_item_new (root, GOC_TYPE_TEXT,
@@ -1494,6 +1675,69 @@ test_text (void)
 	goc_item_get_bounds (GOC_ITEM (text), &x0, &y0, &x1, &y1);
 	CHECK (x0 == 10. && y0 == 20.);
 	CHECK (x1 == 10. + text->w && y1 == 20. + text->h);
+
+	/* Property getters round-trip.  */
+	{
+		double got_x, got_y, got_rot, got_cw, got_ch, got_ww;
+		int got_anchor = -1;
+		gboolean got_clip = TRUE;
+		char *got_text = NULL;
+		PangoAttrList *got_attrs = NULL;
+
+		g_object_get (text, "x", &got_x, "y", &got_y,
+			      "rotation", &got_rot, "anchor", &got_anchor,
+			      "text", &got_text, "attributes", &got_attrs,
+			      "clip", &got_clip, "clip-width", &got_cw,
+			      "clip-height", &got_ch, "wrap-width", &got_ww, NULL);
+		CHECK (got_x == 10. && got_y == 20. && got_rot == 0.);
+		CHECK (got_anchor == GO_ANCHOR_NORTH_WEST);
+		CHECK (g_strcmp0 (got_text, "MMMMMM") == 0);
+		CHECK (got_attrs == NULL);
+		CHECK (!got_clip && got_cw == 0. && got_ch == 0. && got_ww == 0.);
+		g_free (got_text);
+	}
+
+	/* Attributes set through the property can be read back.  */
+	{
+		PangoAttrList *attrs = pango_attr_list_new ();
+		PangoAttrList *got_attrs = NULL;
+
+		pango_attr_list_insert (attrs,
+					pango_attr_underline_new (PANGO_UNDERLINE_SINGLE));
+		g_object_set (text, "attributes", attrs, NULL);
+		pango_attr_list_unref (attrs);
+		g_object_get (text, "attributes", &got_attrs, NULL);
+		CHECK (got_attrs != NULL);
+		if (got_attrs != NULL)
+			pango_attr_list_unref (got_attrs);
+	}
+
+	/* goc_text_copy copies the content and the attributes.  */
+	{
+		GocItem *dup = goc_item_duplicate (GOC_ITEM (text), root);
+
+		CHECK (dup != NULL && GOC_IS_TEXT (dup));
+		if (dup != NULL) {
+			CHECK (g_strcmp0 (GOC_TEXT (dup)->text, "MMMMMM") == 0);
+			CHECK (GOC_TEXT (dup)->x == 10. && GOC_TEXT (dup)->y == 20.);
+			CHECK (GOC_TEXT (dup)->anchor == GO_ANCHOR_NORTH_WEST);
+			CHECK (GOC_TEXT (dup)->attributes != NULL);
+		}
+	}
+
+	/* Setting a style goes through the text style-changed hook.  */
+	{
+		GOStyle *style = go_style_new ();
+
+		style->font.auto_color = FALSE;
+		style->font.color = GO_COLOR_BLUE;
+		g_object_set (text, "style", style, NULL);
+		g_object_unref (style);
+		CHECK (go_styled_object_get_style (GO_STYLED_OBJECT (text))->font.color ==
+		       GO_COLOR_BLUE);
+		goc_item_get_bounds (GOC_ITEM (text), &x0, &y0, &x1, &y1);
+		CHECK (x1 > x0 && y1 > y0);
+	}
 
 	/* Hit testing covers the box.  */
 	CHECK (goc_item_distance (GOC_ITEM (text), 10. + text->w / 2,
@@ -1578,6 +1822,21 @@ test_pixbuf (void)
 	CHECK (goc_item_distance (item, 25., 40., &near) == 0.);
 	CHECK (goc_item_distance (item, 100., 100., &near) != 0.);
 
+	/* Property getters round-trip.  The rotation field has no property,
+	 * so it cannot be read back.  */
+	{
+		GdkPixbuf *got_pixbuf = NULL;
+		double got_x, got_y, got_w, got_h;
+
+		g_object_get (item, "pixbuf", &got_pixbuf, "x", &got_x, "y", &got_y,
+			      "width", &got_w, "height", &got_h, NULL);
+		CHECK (got_pixbuf == image);
+		if (got_pixbuf != NULL)
+			g_object_unref (got_pixbuf);
+		CHECK (got_x == 10. && got_y == 20.);
+		CHECK (got_w == 30. && got_h == 40.);
+	}
+
 	/* -1 asks for the native size.  */
 	g_object_set (item, "width", -1., "height", -1., NULL);
 	check_bounds (item, 10., 20., 12., 21., "pixbuf native bounds");
@@ -1622,6 +1881,7 @@ test_image (void)
 	double x0, y0, x1, y1;
 
 	pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 8, 8);
+	gdk_pixbuf_fill (pixbuf, 0xff0000ff);
 	goimg = go_pixbuf_new_from_pixbuf (pixbuf);
 	g_object_unref (pixbuf);
 
@@ -1631,6 +1891,18 @@ test_image (void)
 	CHECK (x0 == G_MAXDOUBLE && y0 == G_MAXDOUBLE);
 	CHECK (x1 == -G_MAXDOUBLE && y1 == -G_MAXDOUBLE);
 	CHECK (goc_item_distance (item, 10., 20., &near) != 0.);
+	{
+		cairo_surface_t *surface =
+			cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 20, 20);
+		cairo_t *cr = cairo_create (surface);
+
+		cairo_set_source_rgb (cr, 1., 1., 1.);
+		cairo_paint (cr);
+		goc_item_draw (item, cr);
+		check_pixel_white (surface, 10, 10, "image draw without image");
+		cairo_destroy (cr);
+		cairo_surface_destroy (surface);
+	}
 
 	/* Setting the image draws at the native size by default.  */
 	g_object_set (item, "image", goimg, NULL);
@@ -1644,6 +1916,19 @@ test_image (void)
 	g_object_set (item, "width", 30., "height", 40., NULL);
 	check_bounds (item, 10., 20., 40., 60., "image explicit bounds");
 	CHECK (goc_item_distance (item, 25., 40., &near) == 0.);
+	{
+		GOImage *got_image = NULL;
+		double got_x, got_y, got_w, got_h, got_rot;
+
+		g_object_get (item, "image", &got_image, "x", &got_x, "y", &got_y,
+			      "width", &got_w, "height", &got_h,
+			      "rotation", &got_rot, NULL);
+		CHECK (got_image == goimg);
+		if (got_image != NULL)
+			g_object_unref (got_image);
+		CHECK (got_x == 10. && got_y == 20.);
+		CHECK (got_w == 30. && got_h == 40. && got_rot == 0.);
+	}
 	g_object_set (item, "width", 0., NULL);
 	goc_item_get_bounds (item, &x0, &y0, &x1, &y1);
 	CHECK (x0 == G_MAXDOUBLE && y0 == G_MAXDOUBLE);
@@ -1655,7 +1940,41 @@ test_image (void)
 	check_bounds (item, 10., 20., 16., 26., "image cropped bounds");
 	CHECK (goc_item_distance (item, 12., 22., &near) == 0.);
 	CHECK (goc_item_distance (item, 17., 25., &near) != 0.);
+
+	/* Property getters cover the crops, too.  */
+	{
+		double got_x, got_y, got_w, got_h, got_rot;
+		double cl, ct, cr, cb;
+
+		g_object_get (item, "x", &got_x, "y", &got_y,
+			      "width", &got_w, "height", &got_h,
+			      "rotation", &got_rot,
+			      "crop-left", &cl, "crop-top", &ct,
+			      "crop-right", &cr, "crop-bottom", &cb, NULL);
+		CHECK (got_x == 10. && got_y == 20.);
+		CHECK (got_w == -1. && got_h == -1. && got_rot == 0.);
+		CHECK (cl == 0.25 && ct == 0.25 && cr == 0. && cb == 0.);
+	}
+
 	g_object_set (item, "crop-left", 0., "crop-top", 0., NULL);
+
+	/* Crops that remove everything draw nothing.  */
+	{
+		GocItem *overcropped = goc_item_new (root, GOC_TYPE_IMAGE,
+						     "image", goimg, "x", 5., "y", 6.,
+						     "crop-left", 0.6,
+						     "crop-right", 0.5, NULL);
+		cairo_surface_t *surface =
+			cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 20, 20);
+		cairo_t *cr = cairo_create (surface);
+
+		cairo_set_source_rgb (cr, 1., 1., 1.);
+		cairo_paint (cr);
+		goc_item_draw (overcropped, cr);
+		check_pixel_white (surface, 8, 8, "image draw fully cropped");
+		cairo_destroy (cr);
+		cairo_surface_destroy (surface);
+	}
 
 	/* Rotation is part of the item geometry now.  */
 	g_object_set (item, "width", 10., "height", 20., "rotation", G_PI / 2., NULL);
@@ -1681,6 +2000,41 @@ test_image (void)
 		CHECK (GOC_IMAGE (dup)->width == 10. && GOC_IMAGE (dup)->height == 20.);
 		CHECK (GOC_IMAGE (dup)->rotation == G_PI / 2.);
 		check_bounds (dup, -10., 20., 10., 30., "image copy bounds");
+	}
+
+	/* Draw smoke test with the native size.  */
+	{
+		GocItem *drawn = goc_item_new (root, GOC_TYPE_IMAGE,
+					       "image", goimg, "x", 5., "y", 6., NULL);
+		cairo_surface_t *surface =
+			cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 20, 20);
+		cairo_t *cr = cairo_create (surface);
+
+		cairo_set_source_rgb (cr, 1., 1., 1.);
+		cairo_paint (cr);
+		goc_item_draw (drawn, cr);
+		check_pixel (surface, 8, 9, 255, 0, 0, 60, "image draw");
+		check_pixel_white (surface, 15, 15, "image draw outside");
+		cairo_destroy (cr);
+		cairo_surface_destroy (surface);
+	}
+
+	/* An explicit size scales the image.  */
+	{
+		GocItem *sized = goc_item_new (root, GOC_TYPE_IMAGE,
+					       "image", goimg, "x", 5., "y", 6.,
+					       "width", 16., "height", 8., NULL);
+		cairo_surface_t *surface =
+			cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 30, 20);
+		cairo_t *cr = cairo_create (surface);
+
+		cairo_set_source_rgb (cr, 1., 1., 1.);
+		cairo_paint (cr);
+		goc_item_draw (sized, cr);
+		check_pixel (surface, 8, 9, 255, 0, 0, 60, "image explicit draw");
+		check_pixel (surface, 18, 12, 255, 0, 0, 60, "image explicit draw 2");
+		cairo_destroy (cr);
+		cairo_surface_destroy (surface);
 	}
 
 	g_object_unref (goimg);
@@ -1861,6 +2215,27 @@ test_component (void)
 	goc_item_set (item, "object", component, "x", 10., "y", 20., NULL);
 	goc_item_set (item, "width", 30., "height", 40., NULL);
 	g_object_unref (component);
+
+	CHECK (goc_component_get_object (GOC_COMPONENT (item)) == component);
+	{
+		GOComponent *got = NULL;
+		double got_x, got_y, got_w, got_h, got_rot;
+
+		g_object_get (item, "object", &got, "x", &got_x, "y", &got_y,
+			      "width", &got_w, "height", &got_h,
+			      "rotation", &got_rot, NULL);
+		CHECK (got == component);
+		if (got != NULL)
+			g_object_unref (got);
+		CHECK (got_x == 10. && got_y == 20.);
+		CHECK (got_w == 30. && got_h == 40. && got_rot == 0.);
+
+		/* The rotation property is in degrees, unlike the field.  */
+		g_object_set (item, "rotation", 90., NULL);
+		g_object_get (item, "rotation", &got_rot, NULL);
+		CHECK (got_rot == 90.);
+		g_object_set (item, "rotation", 0., NULL);
+	}
 
 	/* Without a canvas the item must still produce sane bounds in canvas
 	 * units instead of dereferencing a NULL canvas.  */
@@ -2148,6 +2523,15 @@ test_arc_render (void)
 	cairo_destroy (cr);
 	cairo_surface_destroy (surface);
 
+	/* An end arrow mirrors to the right of the end endpoint.  */
+	go_arrow_init_kite (&arrow, 8., 6., 6.);
+	g_object_set (item, "end-arrow", &arrow, NULL);
+	goc_item_get_bounds (item, &x0, &y0, &x1, &y1);
+	CHECK (x0 > 50. && x0 < 52.);
+	CHECK (x1 > 140. && x1 < 149.);
+	CHECK (goc_item_distance (item, 146., 45., &near) == 0.);
+	g_object_set (item, "end-arrow", NULL, NULL);
+
 	g_object_unref (canvas);
 }
 
@@ -2337,6 +2721,36 @@ test_widget (void)
 	CHECK (item->ofbox != NULL);
 	CHECK (item->scale == 1.);
 
+	/* Distance uses the widget rectangle in parent coordinates.  */
+	{
+		GocItem *near = NULL;
+
+		CHECK (goc_item_distance (GOC_ITEM (item), 10., 10., &near) == 0.);
+		CHECK (near == GOC_ITEM (item));
+		check_near (goc_item_distance (GOC_ITEM (item), -2., 4., &near), 5., 1e-12,
+			    "widget distance, 5 left");
+		check_near (goc_item_distance (GOC_ITEM (item), 3., -6., &near), 10., 1e-12,
+			    "widget distance, 10 above");
+	}
+
+	/* An item with no embedded widget has no offscreen box and draws
+	 * nothing.  */
+	{
+		GocItem *bare = goc_item_new (GOC_GROUP (record), GOC_TYPE_WIDGET,
+					      "x", 1., "y", 2.,
+					      "width", 3., "height", 4., NULL);
+		cairo_surface_t *surface =
+			cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 10, 10);
+		cairo_t *cr = cairo_create (surface);
+
+		cairo_set_source_rgb (cr, 1., 1., 1.);
+		cairo_paint (cr);
+		goc_item_draw (bare, cr);
+		check_pixel_white (surface, 5, 5, "bare widget draw");
+		cairo_destroy (cr);
+		cairo_surface_destroy (surface);
+	}
+
 	/* LTR: canvas coordinates are group offset + item position + event.  */
 	event = gdk_event_new (GDK_ENTER_NOTIFY);
 	event->crossing.x = 1.5;
@@ -2383,6 +2797,896 @@ test_widget (void)
 	check_near (record->last_y, 7. + 4. + 2.5, 1e-12, "widget enter y, RTL");
 	gdk_event_free (event);
 
+	g_object_unref (canvas);
+}
+
+/* ------------------------------------------------------------------------- */
+
+/* A leaf item whose event handlers record what they were called with.  */
+typedef struct {
+	GocRectangle base;
+	int presses, presses2, releases, enters, leaves, motions;
+	int key_presses, key_releases;
+	int last_button;
+	double last_x, last_y;
+	gboolean cur_event_seen;
+} RecordItem;
+
+typedef GocRectangleClass RecordItemClass;
+
+static void record_item_class_init (RecordItemClass *klass);
+static void record_item_init (RecordItem *item);
+GType record_item_get_type (void);
+G_DEFINE_TYPE (RecordItem, record_item, GOC_TYPE_RECTANGLE)
+
+static gboolean
+record_item_button_pressed (GocItem *item, int button, double x, double y)
+{
+	RecordItem *record = (RecordItem *) item;
+
+	record->presses++;
+	record->last_button = button;
+	record->last_x = x;
+	record->last_y = y;
+	record->cur_event_seen = goc_canvas_get_cur_event (item->canvas) != NULL;
+	return TRUE;
+}
+
+static gboolean
+record_item_button2_pressed (GocItem *item, int button,
+			     G_GNUC_UNUSED double x, G_GNUC_UNUSED double y)
+{
+	RecordItem *record = (RecordItem *) item;
+
+	record->presses2++;
+	record->last_button = button;
+	return TRUE;
+}
+
+static gboolean
+record_item_button_released (GocItem *item, int button,
+			     G_GNUC_UNUSED double x, G_GNUC_UNUSED double y)
+{
+	RecordItem *record = (RecordItem *) item;
+
+	record->releases++;
+	record->last_button = button;
+	return TRUE;
+}
+
+static gboolean
+record_item_motion (GocItem *item, double x, double y)
+{
+	RecordItem *record = (RecordItem *) item;
+
+	record->motions++;
+	record->last_x = x;
+	record->last_y = y;
+	return TRUE;
+}
+
+static gboolean
+record_item_enter_notify (GocItem *item,
+			  G_GNUC_UNUSED double x, G_GNUC_UNUSED double y)
+{
+	((RecordItem *) item)->enters++;
+	return TRUE;
+}
+
+static gboolean
+record_item_leave_notify (GocItem *item,
+			  G_GNUC_UNUSED double x, G_GNUC_UNUSED double y)
+{
+	((RecordItem *) item)->leaves++;
+	return TRUE;
+}
+
+static gboolean
+record_item_key_pressed (GocItem *item, G_GNUC_UNUSED GdkEventKey *ev)
+{
+	((RecordItem *) item)->key_presses++;
+	return TRUE;
+}
+
+static gboolean
+record_item_key_released (GocItem *item, G_GNUC_UNUSED GdkEventKey *ev)
+{
+	((RecordItem *) item)->key_releases++;
+	return TRUE;
+}
+
+static void
+record_item_class_init (RecordItemClass *klass)
+{
+	GocItemClass *item_class = (GocItemClass *) klass;
+
+	item_class->button_pressed = record_item_button_pressed;
+	item_class->button2_pressed = record_item_button2_pressed;
+	item_class->button_released = record_item_button_released;
+	item_class->motion = record_item_motion;
+	item_class->enter_notify = record_item_enter_notify;
+	item_class->leave_notify = record_item_leave_notify;
+	item_class->key_pressed = record_item_key_pressed;
+	item_class->key_released = record_item_key_released;
+}
+
+static void
+record_item_init (G_GNUC_UNUSED RecordItem *item)
+{
+}
+
+/* A synthetic event aimed at the canvas's bin window, which is what the
+ * canvas event callbacks check.  */
+static GdkEvent *
+new_canvas_event (GtkWidget *canvas, GdkEventType type, double x, double y)
+{
+	GdkEvent *event = gdk_event_new (type);
+
+	/* gdk_event_free releases the window, so hold our own reference.  */
+	event->any.window = g_object_ref (gtk_layout_get_bin_window (GTK_LAYOUT (canvas)));
+	switch (type) {
+	case GDK_MOTION_NOTIFY:
+		event->motion.x = x;
+		event->motion.y = y;
+		break;
+	case GDK_ENTER_NOTIFY:
+	case GDK_LEAVE_NOTIFY:
+		event->crossing.x = x;
+		event->crossing.y = y;
+		break;
+	default:
+		event->button.x = x;
+		event->button.y = y;
+		break;
+	}
+	return event;
+}
+
+/* Drives the canvas event handlers through the widget signals; the base
+ * event methods of the items are covered by the plain rectangle, the
+ * overrides by the recording item.  */
+static void
+test_canvas_events (void)
+{
+	GtkWidget *window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+	GocCanvas *canvas = new_canvas ();
+	GocGroup *root = goc_canvas_get_root (canvas);
+	RecordItem *record;
+	GocItem *plain;
+	GdkWindow *bin;
+	GdkEvent *event;
+	double x0, y0, x1, y1;
+	gboolean ret;
+
+	gtk_window_set_default_size (GTK_WINDOW (window), 200, 100);
+	gtk_container_add (GTK_CONTAINER (window), GTK_WIDGET (canvas));
+	gtk_widget_show_all (window);
+	flush_main ();
+
+	canvas->width = 200;
+	canvas->height = 100;
+	bin = gtk_layout_get_bin_window (&canvas->base);
+	CHECK (bin != NULL);
+
+	record = (RecordItem *) goc_item_new (root, record_item_get_type (),
+					      "x", 10., "y", 10.,
+					      "width", 40., "height", 30., NULL);
+	plain = goc_item_new (root, GOC_TYPE_RECTANGLE,
+			      "x", 60., "y", 10., "width", 40., "height", 30., NULL);
+	set_fill_style (plain, GO_COLOR_RED);
+	goc_item_get_bounds (GOC_ITEM (root), &x0, &y0, &x1, &y1);
+
+	/* Motion into the item enters, then moves.  */
+	event = new_canvas_event (GTK_WIDGET (canvas), GDK_MOTION_NOTIFY, 20., 20.);
+	ret = FALSE;
+	g_signal_emit_by_name (canvas, "motion-notify-event", event, &ret);
+	CHECK (ret);
+	CHECK (record->motions == 1 && record->enters == 1);
+	CHECK (record->last_x == 20. && record->last_y == 20.);
+	CHECK (canvas->last_item == GOC_ITEM (record));
+	CHECK (goc_canvas_get_cur_event (canvas) == NULL);
+
+	/* Motion inside the same item does not re-enter.  */
+	event->motion.x = 25.;
+	ret = FALSE;
+	g_signal_emit_by_name (canvas, "motion-notify-event", event, &ret);
+	CHECK (ret);
+	CHECK (record->motions == 2 && record->enters == 1);
+
+	/* Motion off the item leaves it.  */
+	event->motion.x = 150.;
+	event->motion.y = 90.;
+	ret = TRUE;
+	g_signal_emit_by_name (canvas, "motion-notify-event", event, &ret);
+	CHECK (!ret);
+	CHECK (record->leaves == 1);
+	CHECK (canvas->last_item == NULL);
+	gdk_event_free (event);
+
+	/* The rectangle does not handle button events, so the base class
+	 * forwards them to the parent group and returns FALSE.  */
+	event = new_canvas_event (GTK_WIDGET (canvas), GDK_BUTTON_PRESS, 70., 20.);
+	event->button.button = 1;
+	ret = TRUE;
+	g_signal_emit_by_name (canvas, "button-press-event", event, &ret);
+	CHECK (!ret);
+	gdk_event_free (event);
+
+	event = new_canvas_event (GTK_WIDGET (canvas), GDK_2BUTTON_PRESS, 70., 20.);
+	event->button.button = 1;
+	ret = TRUE;
+	g_signal_emit_by_name (canvas, "button-press-event", event, &ret);
+	CHECK (!ret);
+	gdk_event_free (event);
+
+	event = new_canvas_event (GTK_WIDGET (canvas), GDK_BUTTON_RELEASE, 70., 20.);
+	event->button.button = 1;
+	ret = TRUE;
+	g_signal_emit_by_name (canvas, "button-release-event", event, &ret);
+	CHECK (!ret);
+	gdk_event_free (event);
+
+	/* Clicks on the recording item.  */
+	event = new_canvas_event (GTK_WIDGET (canvas), GDK_BUTTON_PRESS, 20., 20.);
+	event->button.button = 3;
+	ret = FALSE;
+	g_signal_emit_by_name (canvas, "button-press-event", event, &ret);
+	CHECK (ret);
+	CHECK (record->presses == 1 && record->last_button == 3);
+	CHECK (record->cur_event_seen);
+	gdk_event_free (event);
+
+	event = new_canvas_event (GTK_WIDGET (canvas), GDK_2BUTTON_PRESS, 20., 20.);
+	event->button.button = 1;
+	ret = FALSE;
+	g_signal_emit_by_name (canvas, "button-press-event", event, &ret);
+	CHECK (ret);
+	CHECK (record->presses2 == 1);
+	gdk_event_free (event);
+
+	event = new_canvas_event (GTK_WIDGET (canvas), GDK_BUTTON_RELEASE, 20., 20.);
+	event->button.button = 1;
+	ret = FALSE;
+	g_signal_emit_by_name (canvas, "button-release-event", event, &ret);
+	CHECK (ret);
+	CHECK (record->releases == 1);
+	gdk_event_free (event);
+
+	/* A release for the grabbed item is delivered even away from it.  */
+	goc_item_grab (GOC_ITEM (record));
+	event = new_canvas_event (GTK_WIDGET (canvas), GDK_BUTTON_RELEASE, 150., 90.);
+	event->button.button = 1;
+	ret = FALSE;
+	g_signal_emit_by_name (canvas, "button-release-event", event, &ret);
+	CHECK (ret);
+	CHECK (record->releases == 2);
+	gdk_event_free (event);
+	goc_item_ungrab (GOC_ITEM (record));
+
+	/* Key events only go to a grabbed item; the rectangle's base
+	 * handler forwards them to the parent and returns FALSE.  */
+	goc_item_grab (plain);
+	event = gdk_event_new (GDK_KEY_PRESS);
+	ret = TRUE;
+	g_signal_emit_by_name (canvas, "key-press-event", event, &ret);
+	CHECK (!ret);
+	gdk_event_free (event);
+	event = gdk_event_new (GDK_KEY_RELEASE);
+	ret = TRUE;
+	g_signal_emit_by_name (canvas, "key-release-event", event, &ret);
+	CHECK (!ret);
+	gdk_event_free (event);
+	goc_item_ungrab (plain);
+
+	goc_item_grab (GOC_ITEM (record));
+	event = gdk_event_new (GDK_KEY_PRESS);
+	ret = FALSE;
+	g_signal_emit_by_name (canvas, "key-press-event", event, &ret);
+	CHECK (ret);
+	gdk_event_free (event);
+	event = gdk_event_new (GDK_KEY_RELEASE);
+	ret = FALSE;
+	g_signal_emit_by_name (canvas, "key-release-event", event, &ret);
+	CHECK (ret);
+	gdk_event_free (event);
+	CHECK (record->key_presses == 1 && record->key_releases == 1);
+	goc_item_ungrab (GOC_ITEM (record));
+
+	/* Enter-notify goes through the canvas handler.  */
+	event = new_canvas_event (GTK_WIDGET (canvas), GDK_ENTER_NOTIFY, 20., 20.);
+	ret = FALSE;
+	g_signal_emit_by_name (canvas, "enter-notify-event", event, &ret);
+	CHECK (ret);
+	CHECK (record->enters == 2);
+	CHECK (canvas->last_item == GOC_ITEM (record));
+	gdk_event_free (event);
+
+	/* A motion while grabbed goes to the grabbed item.  */
+	goc_item_grab (GOC_ITEM (record));
+	event = new_canvas_event (GTK_WIDGET (canvas), GDK_MOTION_NOTIFY, 150., 90.);
+	ret = FALSE;
+	g_signal_emit_by_name (canvas, "motion-notify-event", event, &ret);
+	CHECK (ret);
+	CHECK (record->motions == 3);
+	gdk_event_free (event);
+	goc_item_ungrab (GOC_ITEM (record));
+
+	/* Press and release with no item under the cursor.  */
+	event = new_canvas_event (GTK_WIDGET (canvas), GDK_BUTTON_PRESS, 150., 90.);
+	event->button.button = 1;
+	ret = TRUE;
+	g_signal_emit_by_name (canvas, "button-press-event", event, &ret);
+	CHECK (!ret);
+	gdk_event_free (event);
+	event = new_canvas_event (GTK_WIDGET (canvas), GDK_BUTTON_RELEASE, 150., 90.);
+	event->button.button = 1;
+	ret = TRUE;
+	g_signal_emit_by_name (canvas, "button-release-event", event, &ret);
+	CHECK (!ret);
+	gdk_event_free (event);
+
+	gtk_widget_destroy (window);
+	g_object_unref (canvas);
+}
+
+/* ------------------------------------------------------------------------- */
+
+/* The item style contexts form a hierarchy following the item tree.  */
+static void
+test_style_context (void)
+{
+	GocGroup *root = new_group (NULL);
+	GocGroup *sub = goc_group_new (root);
+	GocItem *item = goc_item_new (sub, GOC_TYPE_RECTANGLE, NULL);
+	GtkStyleContext *ctx, *pctx;
+
+	ctx = goc_item_get_style_context (item);
+	CHECK (ctx != NULL);
+	CHECK (goc_item_get_style_context (item) == ctx);
+	CHECK (gtk_style_context_get_path (ctx) != NULL);
+	CHECK (gtk_style_context_get_parent (ctx) ==
+	       goc_item_get_style_context (GOC_ITEM (sub)));
+
+	/* Re-parenting updates the context hierarchy.  */
+	goc_group_add_child (root, item);
+	CHECK (gtk_style_context_get_parent (ctx) ==
+	       goc_item_get_style_context (GOC_ITEM (root)));
+
+	/* A detached item gets a parentless context.  */
+	goc_group_remove_child (root, item);
+	pctx = gtk_style_context_get_parent (ctx);
+	CHECK (pctx == NULL);
+	CHECK (goc_item_get_style_context (item) == ctx);
+
+	g_object_unref (item);
+	goc_group_clear (root);
+	g_object_unref (root);
+}
+
+/* ------------------------------------------------------------------------- */
+
+/* The canvas document is what its styled items report.  */
+static void
+test_canvas_document (void)
+{
+	GocCanvas *canvas = new_canvas ();
+	GocGroup *root = goc_canvas_get_root (canvas);
+	GocItem *rect;
+	GODoc *doc = GO_DOC (g_object_new (GO_TYPE_DOC, NULL));
+	GtkStyleContext *root_ctx;
+
+	CHECK (goc_canvas_get_document (canvas) == NULL);
+	goc_canvas_set_document (canvas, doc);
+	CHECK (goc_canvas_get_document (canvas) == doc);
+
+	rect = goc_item_new (root, GOC_TYPE_RECTANGLE, NULL);
+	CHECK (go_styled_object_get_document (GO_STYLED_OBJECT (rect)) == doc);
+
+	/* A detached item has no document.  */
+	{
+		GocItem *clone = goc_item_clone (rect);
+
+		CHECK (clone != NULL);
+		if (clone != NULL) {
+			CHECK (go_styled_object_get_document (GO_STYLED_OBJECT (clone)) == NULL);
+			g_object_unref (clone);
+		}
+	}
+
+	/* The canvas root takes its style context from the widget.  */
+	root_ctx = goc_item_get_style_context (GOC_ITEM (root));
+	CHECK (gtk_style_context_get_parent (root_ctx) ==
+	       gtk_widget_get_style_context (GTK_WIDGET (canvas)));
+
+	goc_canvas_set_document (canvas, NULL);
+	CHECK (goc_canvas_get_document (canvas) == NULL);
+	CHECK (go_styled_object_get_document (GO_STYLED_OBJECT (rect)) == NULL);
+
+	g_object_unref (doc);
+	g_object_unref (canvas);
+}
+
+/* ------------------------------------------------------------------------- */
+
+/* Realizing a canvas with an embedded widget creates the offscreen box;
+ * its layout, input-translation and redraw hooks must all run.  */
+static void
+test_widget_realized (void)
+{
+	GtkWidget *window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+	GocCanvas *canvas = new_canvas ();
+	GocGroup *root = goc_canvas_get_root (canvas);
+	GocWidget *item;
+	GtkWidget *embedded, *label, *ofbox;
+	GdkWindow *offscreen, *box_window;
+	cairo_surface_t *surface;
+	cairo_t *cr;
+	gboolean ret;
+	double x, y;
+
+	gtk_window_set_default_size (GTK_WINDOW (window), 300, 200);
+	gtk_container_add (GTK_CONTAINER (window), GTK_WIDGET (canvas));
+	gtk_widget_show_all (window);
+	flush_main ();
+
+	canvas->width = 300;
+	canvas->height = 200;
+	goc_canvas_set_pixels_per_unit (canvas, 2.);
+
+	label = gtk_label_new ("embedded");
+	embedded = gtk_button_new ();
+	gtk_container_add (GTK_CONTAINER (embedded), label);
+	item = GOC_WIDGET (goc_item_new (root, GOC_TYPE_WIDGET,
+					 "x", 10., "y", 20.,
+					 "width", 100., "height", 50., NULL));
+	goc_item_set (GOC_ITEM (item), "widget", embedded, NULL);
+	ofbox = item->ofbox;
+	CHECK (ofbox != NULL);
+	if (ofbox == NULL) {
+		gtk_widget_destroy (window);
+		g_object_unref (canvas);
+		return;
+	}
+
+	/* The layout allocates its children on a frame; wait for the
+	 * offscreen box and its contents to be laid out.  */
+	{
+		int i;
+		GtkAllocation alloc;
+
+		for (i = 0; i < 200; i++) {
+			gtk_widget_get_allocation (embedded, &alloc);
+			if (gtk_widget_get_realized (embedded) &&
+			    alloc.width > 1 && alloc.height > 1)
+				break;
+			g_usleep (10000);
+			flush_main ();
+		}
+	}
+
+	/* Realization ran, which also exercised the offscreen geometry.  The
+	 * Wayland half of is_wayland() would need a Wayland backend, which
+	 * is not available here.  */
+	CHECK (gtk_widget_get_realized (ofbox));
+	CHECK (goc_item_get_window (GOC_ITEM (item)) == gtk_widget_get_window (ofbox));
+	CHECK (gtk_widget_get_parent (ofbox) == GTK_WIDGET (canvas));
+
+	/* The preferred size comes from the embedded widget.  */
+	{
+		int min_w = -1, nat_w = -1, min_h = -1, nat_h = -1;
+
+		gtk_widget_get_preferred_width (ofbox, &min_w, &nat_w);
+		gtk_widget_get_preferred_height (ofbox, &min_h, &nat_h);
+		CHECK (min_w > 0 && nat_w > 0 && min_h > 0 && nat_h > 0);
+	}
+
+	/* Distance uses the widget rectangle, in parent coordinates.  */
+	{
+		GocItem *near = NULL;
+
+		CHECK (goc_item_distance (GOC_ITEM (item), 20., 30., &near) == 0.);
+		CHECK (near == GOC_ITEM (item));
+		check_near (goc_item_distance (GOC_ITEM (item), 120., 20., &near), 10., 1e-12,
+			    "widget distance, 10 right");
+	}
+
+	/* Property getters.  */
+	{
+		GtkWidget *got_widget = NULL;
+		double got_x, got_y, got_w, got_h;
+
+		g_object_get (item, "widget", &got_widget, "x", &got_x, "y", &got_y,
+			      "width", &got_w, "height", &got_h, NULL);
+		CHECK (got_widget == embedded);
+		if (got_widget != NULL)
+			g_object_unref (got_widget);
+		CHECK (got_x == 10. && got_y == 20. && got_w == 100. && got_h == 50.);
+	}
+
+	/* Drawing the item paints the embedded widget.  */
+	surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 300, 200);
+	cr = cairo_create (surface);
+	goc_item_draw (GOC_ITEM (item), cr);
+	cairo_destroy (cr);
+	cairo_surface_destroy (surface);
+
+	/* A draw of the embedded widget not coming from the canvas
+	 * invalidates the item instead of recursing.  */
+	surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 120, 70);
+	cr = cairo_create (surface);
+	gtk_widget_draw (embedded, cr);
+	cairo_destroy (cr);
+	cairo_surface_destroy (surface);
+
+	/* The offscreen window translates between the two coordinate
+	 * systems with the box scale of 2.  */
+	offscreen = gtk_widget_get_parent_window (embedded);
+	CHECK (offscreen != NULL);
+	if (offscreen != NULL) {
+		x = y = -1.;
+		g_signal_emit_by_name (offscreen, "to-embedder", 3., 4., &x, &y);
+		check_near (x, 6., 1e-12, "offscreen to-embedder x");
+		check_near (y, 8., 1e-12, "offscreen to-embedder y");
+
+		x = y = -1.;
+		g_signal_emit_by_name (offscreen, "from-embedder", 6., 8., &x, &y);
+		check_near (x, 3., 1e-12, "offscreen from-embedder x");
+		check_near (y, 4., 1e-12, "offscreen from-embedder y");
+	}
+
+	/* Picking a child in the parent window only succeeds inside the
+	 * child allocation.  */
+	box_window = gtk_widget_get_window (ofbox);
+	if (box_window != NULL && gtk_widget_get_allocated_width (embedded) > 0) {
+		GdkWindow *picked = NULL;
+
+		g_signal_emit_by_name (box_window, "pick-embedded-child", 1., 1., &picked);
+		CHECK (picked == offscreen);
+
+		picked = NULL;
+		g_signal_emit_by_name (box_window, "pick-embedded-child", -10., -10., &picked);
+		CHECK (picked == NULL);
+	}
+
+	/* The damage handler queues a redraw of the whole box.  */
+	{
+		GdkEvent *event = gdk_event_new (GDK_EXPOSE);
+
+		ret = FALSE;
+		g_signal_emit_by_name (ofbox, "damage-event", event, &ret);
+		CHECK (ret);
+		gdk_event_free (event);
+	}
+
+	gtk_widget_destroy (window);
+	g_object_unref (canvas);
+}
+
+/* ------------------------------------------------------------------------- */
+
+/* Add a plot of the named family/type to @chart; NULL when unavailable.  */
+static GogPlot *
+tc_chart_add_plot (GogChart *chart, char const *family_name, char const *type_name)
+{
+	GogPlotFamily *family = gog_plot_family_by_name (family_name);
+	GogPlotType *type = family ? g_hash_table_lookup (family->types, type_name) : NULL;
+	GogPlot *plot;
+
+	if (chart == NULL || type == NULL)
+		return NULL;
+	plot = gog_plot_new_by_type (type);
+	if (plot == NULL)
+		return NULL;
+	if (gog_object_add_by_name2 (GOG_OBJECT (chart), "Plot", GOG_OBJECT (plot)) == NULL)
+		return NULL;
+	return plot;
+}
+
+/* A data-point tooltip exercises the axis-formatting helpers used by the
+ * graph canvas item.  Needs a display (the canvas must be realized) and
+ * the XY plot plugin.  The guard branches for missing views, axes, or
+ * data, the invalid-resolution guard, and the missing-label fallback in
+ * format_axis_value() need a deliberately broken model and are not
+ * exercised.  */
+static void
+flush_graph_timer (GocGraph *graph)
+{
+	guint id = graph->coords.timer_id;
+
+	if (id != 0) {
+		GSource *source = g_main_context_find_source_by_id (NULL, id);
+
+		if (source != NULL)
+			g_source_set_ready_time (source, 0);
+	}
+	while (g_main_context_iteration (NULL, FALSE))
+		;
+}
+
+static void
+test_graph_data_tooltip (void)
+{
+	static const double xv[] = { 0., 1., 2., 3., 4. };
+	static const double yv[] = { 1., 3., 2., 5., 4. };
+	GtkWidget *window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+	GocCanvas *canvas = new_canvas ();
+	GocGroup *root = goc_canvas_get_root (canvas);
+	GogGraph *model = NULL;
+	GogChart *chart;
+	GogPlot *plot = NULL;
+	GogSeries *series;
+	GocItem *gitem;
+	GocGraph *graph;
+	GogView *base_view = NULL, *plot_view;
+	GdkWindow *bin;
+	GdkEvent *event;
+	gboolean ret;
+	double px = 0., py = 0.;
+	gboolean found;
+
+	if (!have_plugins) {
+		skip ("graph data tooltip (no plot plugins)");
+		gtk_widget_destroy (window);
+		g_object_unref (canvas);
+		return;
+	}
+
+	model = GOG_GRAPH (g_object_new (GOG_TYPE_GRAPH, NULL));
+	gog_graph_set_size (model, 200., 150.);
+	chart = GOG_CHART (gog_object_add_by_name2 (GOG_OBJECT (model), "Chart", NULL));
+	plot = tc_chart_add_plot (chart, "XY", "XY");
+	if (chart == NULL || plot == NULL) {
+		skip ("graph data tooltip (no XY plot)");
+		if (plot != NULL)
+			g_object_unref (plot);
+		g_object_unref (model);
+		gtk_widget_destroy (window);
+		g_object_unref (canvas);
+		return;
+	}
+
+	series = gog_plot_new_series (plot);
+	gog_dataset_set_dim (GOG_DATASET (series), 0,
+			     go_data_vector_val_new_copy (xv, 5), NULL);
+	gog_dataset_set_dim (GOG_DATASET (series), 1,
+			     go_data_vector_val_new_copy (yv, 5), NULL);
+	gog_object_request_update (GOG_OBJECT (series));
+	gog_object_update (GOG_OBJECT (series));
+
+	gtk_window_set_default_size (GTK_WINDOW (window), 240, 180);
+	gtk_container_add (GTK_CONTAINER (window), GTK_WIDGET (canvas));
+	gtk_widget_show_all (window);
+	flush_main ();
+
+	canvas->width = 240;
+	canvas->height = 180;
+	bin = gtk_layout_get_bin_window (&canvas->base);
+	CHECK (bin != NULL);
+
+	gitem = goc_item_new (root, GOC_TYPE_GRAPH,
+			      "graph", model, "width", 200., "height", 150., NULL);
+	graph = GOC_GRAPH (gitem);
+	{
+		double ix0, iy0, ix1, iy1;
+
+		goc_item_get_bounds (gitem, &ix0, &iy0, &ix1, &iy1);
+		CHECK (ix1 == 200. && iy1 == 150.);
+	}
+	CHECK (graph->renderer != NULL);
+	if (graph->renderer == NULL)
+		goto cleanup;
+	g_object_get (graph->renderer, "view", &base_view, NULL);
+	CHECK (base_view != NULL);
+	if (base_view == NULL)
+		goto cleanup;
+
+	plot_view = gog_view_find_child_view (base_view, GOG_OBJECT (plot));
+	CHECK (plot_view != NULL);
+	if (plot_view == NULL)
+		goto cleanup;
+
+	/* Find a position on a data point.  The canvas converts event
+	 * coordinates to integers, so search the integer grid.  */
+	found = FALSE;
+	{
+		double ax = ceil (plot_view->allocation.x);
+		double ay = ceil (plot_view->allocation.y);
+		double aw = plot_view->allocation.w, ah = plot_view->allocation.h;
+		double vx, vy;
+
+		for (vy = ay; !found && vy < ay + ah; vy += 1.)
+			for (vx = ax; !found && vx < ax + aw; vx += 1.) {
+				GogSeries *hit = NULL;
+
+				if (gog_plot_view_get_data_at_point (GOG_PLOT_VIEW (plot_view),
+								     vx, vy, &hit) >= 0) {
+					found = TRUE;
+					px = vx;
+					py = vy;
+				}
+			}
+	}
+	CHECK (found);
+
+	/* The tooltip on a data point goes through goc_graph_get_data_tip
+	 * and thus the axis value formatting.  */
+	event = new_canvas_event (GTK_WIDGET (canvas), GDK_MOTION_NOTIFY, px, py);
+	ret = FALSE;
+	g_signal_emit_by_name (canvas, "motion-notify-event", event, &ret);
+	gdk_event_free (event);
+	CHECK (graph->coords.timer_id != 0);
+	flush_graph_timer (graph);
+	{
+		char *tip = gtk_widget_get_tooltip_markup (GTK_WIDGET (canvas));
+
+		CHECK (tip != NULL);
+		if (tip != NULL) {
+			CHECK (strchr (tip, '(') != NULL);
+			g_free (tip);
+		}
+	}
+
+	/* A position in the plot area that is not on a data point uses the
+	 * cursor-position path with its per-pixel resolution format.  */
+	{
+		GogAxis *x_axis = gog_plot_get_axis (plot, GOG_AXIS_X);
+		GogAxis *y_axis = gog_plot_get_axis (plot, GOG_AXIS_Y);
+		double ax = plot_view->allocation.x, ay = plot_view->allocation.y;
+		double aw = plot_view->allocation.w, ah = plot_view->allocation.h;
+		double xs, xe, ys, ye, vx, vy;
+		gboolean generic = FALSE;
+
+		gog_axis_get_effective_span (x_axis, &xs, &xe);
+		gog_axis_get_effective_span (y_axis, &ys, &ye);
+		for (vy = ay + ah * (1. - ye) + 1.;
+		     !generic && vy < ay + ah * (1. - ys) - 1.; vy += 1.)
+			for (vx = ax + aw * xs + 1.;
+			     !generic && vx < ax + aw * xe - 1.; vx += 1.) {
+				GogSeries *hit = NULL;
+
+				if (gog_plot_view_get_data_at_point (GOG_PLOT_VIEW (plot_view),
+								     vx, vy, &hit) < 0)
+					generic = TRUE;
+			}
+		CHECK (generic);
+		if (generic) {
+			char *tip;
+
+			event = new_canvas_event (GTK_WIDGET (canvas), GDK_MOTION_NOTIFY,
+						  vx - 1., vy - 1.);
+			ret = FALSE;
+			g_signal_emit_by_name (canvas, "motion-notify-event", event, &ret);
+			gdk_event_free (event);
+			flush_graph_timer (graph);
+			tip = gtk_widget_get_tooltip_markup (GTK_WIDGET (canvas));
+			CHECK (tip != NULL);
+			g_free (tip);
+		}
+	}
+
+	/* Leaving the item cancels a pending update and clears the tip.  */
+	event = new_canvas_event (GTK_WIDGET (canvas), GDK_MOTION_NOTIFY, px, py);
+	ret = FALSE;
+	g_signal_emit_by_name (canvas, "motion-notify-event", event, &ret);
+	gdk_event_free (event);
+	CHECK (graph->coords.timer_id != 0);
+	event = new_canvas_event (GTK_WIDGET (canvas), GDK_LEAVE_NOTIFY, px, py);
+	ret = FALSE;
+	g_signal_emit_by_name (canvas, "leave-notify-event", event, &ret);
+	gdk_event_free (event);
+	CHECK (graph->coords.timer_id == 0);
+	CHECK (canvas->last_item == NULL);
+	{
+		char *tip = gtk_widget_get_tooltip_markup (GTK_WIDGET (canvas));
+
+		CHECK (tip == NULL);
+		g_free (tip);
+	}
+
+	/* A discrete axis (a column plot) formats its values through the
+	 * label branch instead.  The same canvas hosts a second model.  */
+	{
+		GogGraph *model2;
+		GogChart *chart2;
+		GogPlot *plot2;
+		GogSeries *series2;
+		GocItem *gitem2;
+		GogView *base_view2 = NULL, *plot_view2;
+		GogAxis *x_axis, *y_axis;
+		double ax, ay, aw, ah, xs, xe, ys, ye, vx, vy;
+		gboolean generic = FALSE;
+
+		goc_item_destroy (gitem);	/* the XY item is done */
+
+		model2 = GOG_GRAPH (g_object_new (GOG_TYPE_GRAPH, NULL));
+		gog_graph_set_size (model2, 200., 150.);
+		chart2 = GOG_CHART (gog_object_add_by_name2 (GOG_OBJECT (model2),
+							     "Chart", NULL));
+		plot2 = tc_chart_add_plot (chart2, "Column", "Adjacent Columns");
+		if (plot2 == NULL) {
+			skip ("graph discrete tooltip (no Column plot)");
+			g_object_unref (model2);
+			goto cleanup;
+		}
+		series2 = gog_plot_new_series (plot2);
+		{
+			char const *labels[] = { "a", "b", "c", "d", "e" };
+
+			gog_dataset_set_dim (GOG_DATASET (series2), 0,
+					     go_data_vector_str_new_copy (labels, 5), NULL);
+			gog_dataset_set_dim (GOG_DATASET (series2), 1,
+					     go_data_vector_val_new_copy (yv, 5), NULL);
+		}
+		gog_object_request_update (GOG_OBJECT (series2));
+		gog_object_update (GOG_OBJECT (series2));
+
+		gitem2 = goc_item_new (root, GOC_TYPE_GRAPH,
+				       "graph", model2, "width", 200., "height", 150., NULL);
+		{
+			double ix0, iy0, ix1, iy1;
+
+			goc_item_get_bounds (gitem2, &ix0, &iy0, &ix1, &iy1);
+			CHECK (ix1 == 200. && iy1 == 150.);
+		}
+		if (GOC_GRAPH (gitem2)->renderer == NULL) {
+			g_object_unref (model2);
+			goto cleanup;
+		}
+		g_object_get (GOC_GRAPH (gitem2)->renderer, "view", &base_view2, NULL);
+		plot_view2 = base_view2 != NULL
+			? gog_view_find_child_view (base_view2, GOG_OBJECT (plot2))
+			: NULL;
+		CHECK (plot_view2 != NULL);
+		if (plot_view2 == NULL) {
+			if (base_view2 != NULL)
+				g_object_unref (base_view2);
+			g_object_unref (model2);
+			goto cleanup;
+		}
+
+		x_axis = gog_plot_get_axis (plot2, GOG_AXIS_X);
+		y_axis = gog_plot_get_axis (plot2, GOG_AXIS_Y);
+		CHECK (gog_axis_is_discrete (x_axis));
+		ax = plot_view2->allocation.x;
+		ay = plot_view2->allocation.y;
+		aw = plot_view2->allocation.w;
+		ah = plot_view2->allocation.h;
+		gog_axis_get_effective_span (x_axis, &xs, &xe);
+		gog_axis_get_effective_span (y_axis, &ys, &ye);
+		for (vy = ay + ah * (1. - ye) + 1.;
+		     !generic && vy < ay + ah * (1. - ys) - 1.; vy += 1.)
+			for (vx = ax + aw * xs + 1.;
+			     !generic && vx < ax + aw * xe - 1.; vx += 1.) {
+				GogSeries *hit = NULL;
+
+				if (gog_plot_view_get_data_at_point (GOG_PLOT_VIEW (plot_view2),
+								     vx, vy, &hit) < 0)
+					generic = TRUE;
+			}
+		CHECK (generic);
+		if (generic) {
+			char *tip;
+
+			event = new_canvas_event (GTK_WIDGET (canvas), GDK_MOTION_NOTIFY,
+						  vx - 1., vy - 1.);
+			ret = FALSE;
+			g_signal_emit_by_name (canvas, "motion-notify-event", event, &ret);
+			gdk_event_free (event);
+			flush_graph_timer (GOC_GRAPH (gitem2));
+			tip = gtk_widget_get_tooltip_markup (GTK_WIDGET (canvas));
+			CHECK (tip != NULL);
+			g_free (tip);
+		}
+
+		g_object_unref (base_view2);
+		g_object_unref (model2);
+	}
+
+cleanup:
+	if (base_view != NULL)
+		g_object_unref (base_view);
+	g_object_unref (model);
+	gtk_widget_destroy (window);
 	g_object_unref (canvas);
 }
 
@@ -2444,6 +3748,28 @@ test_graph (void)
 			     "width", 100., "height", 50., NULL);
 	goc_item_get_bounds (item, &x0, &y0, &x1, &y1);
 	CHECK (x0 == 0. && y0 == 0. && x1 == 100. && y1 == 50.);
+
+	/* Hit testing is the plain rectangle of the graph.  */
+	{
+		GocItem *near = NULL;
+		double got_x, got_y, got_w, got_h;
+
+		CHECK (goc_item_distance (item, 50., 25., &near) == 0.);
+		CHECK (near == item);
+		check_near (goc_item_distance (item, 105., 50., &near), 5., 1e-12,
+			    "graph distance, 5 right");
+		check_near (goc_item_distance (item, 50., 60., &near), 10., 1e-12,
+			    "graph distance, 10 below");
+		check_near (goc_item_distance (item, -5., 25., &near), 5., 1e-12,
+			    "graph distance, 5 left");
+		check_near (goc_item_distance (item, 50., -10., &near), 10., 1e-12,
+			    "graph distance, 10 above");
+		CHECK (near == item);
+
+		g_object_get (item, "x", &got_x, "y", &got_y,
+			      "width", &got_w, "height", &got_h, NULL);
+		CHECK (got_x == 0. && got_y == 0. && got_w == 100. && got_h == 50.);
+	}
 
 	surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 60, 60);
 	cr = cairo_create (surface);
@@ -2525,6 +3851,12 @@ test_circle_ellipse (void)
 
 	circle = goc_item_new (root, GOC_TYPE_CIRCLE,
 			       "x", 10., "y", 20., "radius", 5., NULL);
+	{
+		double got_x, got_y, got_r;
+
+		g_object_get (circle, "x", &got_x, "y", &got_y, "radius", &got_r, NULL);
+		CHECK (got_x == 10. && got_y == 20. && got_r == 5.);
+	}
 
 	/* The default style strokes with a hairline, hence the half-unit
 	 * slack.  */
@@ -2576,6 +3908,15 @@ test_circle_ellipse (void)
 
 	ellipse = goc_item_new (root, GOC_TYPE_ELLIPSE,
 				"x", 0., "y", 0., "width", 20., "height", 10., NULL);
+	{
+		double got_x, got_y, got_w, got_h, got_rot;
+
+		g_object_get (ellipse, "x", &got_x, "y", &got_y,
+			      "width", &got_w, "height", &got_h,
+			      "rotation", &got_rot, NULL);
+		CHECK (got_x == 0. && got_y == 0.);
+		CHECK (got_w == 20. && got_h == 10. && got_rot == 0.);
+	}
 
 	set_fill_style (ellipse, GO_COLOR_GREEN);
 	check_bounds (ellipse, 0., 0., 20., 10., "ellipse bounds, fill only");
@@ -2669,6 +4010,70 @@ test_arc (void)
 	CHECK (GOC_ARC (item)->start_arrow.a == 0.);
 	g_object_set (item, "end-arrow", NULL, NULL);
 	CHECK (GOC_ARC (item)->end_arrow.typ == GO_ARROW_NONE);
+
+	/* Property getters round-trip.  */
+	{
+		double v[7];
+		int type = -1;
+		GOArrow *sa = NULL, *ea = NULL;
+
+		g_object_get (item, "xc", &v[0], "yc", &v[1], "xr", &v[2],
+			      "yr", &v[3], "ang1", &v[4], "ang2", &v[5],
+			      "rotation", &v[6], "type", &type,
+			      "start-arrow", &sa, "end-arrow", &ea, NULL);
+		CHECK (v[0] == 100. && v[1] == 50. && v[2] == 40. && v[3] == 40.);
+		CHECK (v[4] == 0. && v[5] == G_PI && v[6] == 0. && type == 0);
+		CHECK (sa != NULL && sa->typ == GO_ARROW_NONE);
+		CHECK (ea != NULL && ea->typ == GO_ARROW_NONE);
+		if (sa != NULL)
+			g_boxed_free (GO_ARROW_TYPE, sa);
+		if (ea != NULL)
+			g_boxed_free (GO_ARROW_TYPE, ea);
+	}
+
+	/* goc_arc_copy copies the whole arc.  */
+	{
+		GocItem *dup;
+
+		go_arrow_init_kite (&arrow, 2., 3., 4.);
+		g_object_set (item, "start-arrow", &arrow,
+			      "rotation", 0.5, "type", 2, NULL);
+		dup = goc_item_duplicate (item, root);
+		CHECK (dup != NULL && GOC_IS_ARC (dup));
+		if (dup != NULL) {
+			CHECK (GOC_ARC (dup)->xc == 100. && GOC_ARC (dup)->xr == 40.);
+			CHECK (GOC_ARC (dup)->ang1 == 0. && GOC_ARC (dup)->ang2 == G_PI);
+			CHECK (GOC_ARC (dup)->rotation == 0.5 && GOC_ARC (dup)->type == 2);
+			CHECK (go_arrow_equal (&GOC_ARC (dup)->start_arrow,
+					       &GOC_ARC (item)->start_arrow));
+		}
+		g_object_set (item, "start-arrow", NULL,
+			      "rotation", 0., "type", 0, NULL);
+	}
+
+	/* An end arrow extends the bounds on the end side and is drawn.  */
+	{
+		GocItem *near_arrow = NULL;
+		cairo_surface_t *arrow_surface;
+		cairo_t *arrow_cr;
+
+		go_arrow_init_kite (&arrow, 8., 6., 6.);
+		g_object_set (item, "end-arrow", &arrow, NULL);
+		goc_item_get_bounds (item, &x0, &y0, &x1, &y1);
+		CHECK (x0 > 50. && x0 < 56.);
+		CHECK (goc_item_distance (item, 54., 45., &near_arrow) == 0.);
+
+		arrow_surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 200, 100);
+		arrow_cr = cairo_create (arrow_surface);
+		cairo_set_source_rgb (arrow_cr, 1., 1., 1.);
+		cairo_paint (arrow_cr);
+		goc_item_draw (item, arrow_cr);
+		check_pixel_dark (arrow_surface, 54, 45, "arc end arrow draw");
+		cairo_destroy (arrow_cr);
+		cairo_surface_destroy (arrow_surface);
+
+		g_object_set (item, "end-arrow", NULL, NULL);
+	}
 
 	/* A plain stroked semicircle.  */
 	set_line_style (item, 2., CAIRO_LINE_CAP_BUTT);
@@ -2780,6 +4185,18 @@ test_canvas (void)
 	CHECK (goc_canvas_get_height (canvas) == 0);
 	CHECK (goc_canvas_get_grabbed_item (canvas) == NULL);
 	CHECK (goc_canvas_get_document (canvas) == NULL);
+	{
+		int got_w, got_h;
+
+		g_object_get (canvas, "width", &got_w, "height", &got_h, NULL);
+		CHECK (got_w == 0 && got_h == 0);
+		canvas->width = 20;
+		canvas->height = 30;
+		g_object_get (canvas, "width", &got_w, "height", &got_h, NULL);
+		CHECK (got_w == 20 && got_h == 30);
+		canvas->width = 0;
+		canvas->height = 0;
+	}
 
 	goc_canvas_set_pixels_per_unit (canvas, 2.);
 	CHECK (goc_canvas_get_pixels_per_unit (canvas) == 2.);
@@ -3070,11 +4487,37 @@ main (int argc, char **argv)
 
 	libgoffice_init ();
 
+	/* The graph tooltip test needs the plot plugins; load them when the
+	 * wrapper script points at them, like test-graph does.  */
+	{
+		char const *env = g_getenv ("GOFFICE_TEST_PLUGIN_DIRS");
+
+		if (env != NULL && *env != '\0') {
+			char **dirs = g_strsplit (env, G_SEARCHPATH_SEPARATOR_S, -1);
+			GSList *plugin_dirs = NULL;
+			int i;
+
+			/* go_plugins_init takes ownership of the list nodes and
+			 * of the strings; go_plugins_shutdown frees them.  */
+			for (i = 0; dirs[i] != NULL; i++)
+				plugin_dirs = g_slist_append (plugin_dirs, dirs[i]);
+			if (plugin_dirs != NULL)
+				go_plugins_init (NULL, NULL, NULL, plugin_dirs, TRUE,
+						 GO_TYPE_PLUGIN_LOADER_MODULE);
+			g_free (dirs);
+			have_plugins = g_hash_table_size ((GHashTable *)
+							  gog_plot_families ()) > 0;
+		}
+	}
+
 	passes = g_string_new ("utils");
 	test_utils ();
 
 	g_string_append (passes, ", groups");
 	test_groups ();
+
+	g_string_append (passes, ", styled items");
+	test_styled_items ();
 
 	g_string_append (passes, ", items");
 	test_item_common ();
@@ -3127,10 +4570,18 @@ main (int argc, char **argv)
 		g_string_append (passes, ", canvas draw");
 		test_canvas_draw ();
 #ifdef GOFFICE_WITH_GTK
+		g_string_append (passes, ", style context");
+		test_style_context ();
+		g_string_append (passes, ", canvas document");
+		test_canvas_document ();
+		g_string_append (passes, ", canvas events");
+		test_canvas_events ();
 		g_string_append (passes, ", widget");
 		test_widget ();
 		g_string_append (passes, ", duplicate");
 		test_duplicate_realized ();
+		g_string_append (passes, ", widget realized");
+		test_widget_realized ();
 		g_string_append (passes, ", component render");
 		test_component_render ();
 		g_string_append (passes, ", text render");
@@ -3145,6 +4596,8 @@ main (int argc, char **argv)
 		test_line_render ();
 		g_string_append (passes, ", graph tooltip");
 		test_graph_tooltip ();
+		g_string_append (passes, ", graph data tooltip");
+		test_graph_data_tooltip ();
 #endif
 	} else
 		skip ("canvas tests (no display connection)");

@@ -642,6 +642,11 @@ gfs_screen_changed (GtkWidget *w, GdkScreen *previous_screen)
 	GHashTableIter iter;
 	gpointer key;
 
+	/* Disposal has already torn the pickers down; gfs_screen_changed
+	 * can still fire while the widget is being unparented.  */
+	if (gfs->family_picker == NULL)
+		return;
+
 	GdkScreen *screen = gtk_widget_get_screen (w);
 	if (!previous_screen)
 		previous_screen = gdk_screen_get_default ();

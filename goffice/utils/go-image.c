@@ -284,7 +284,7 @@ go_image_get_format_info (GOImageFormat format)
  * go_image_get_format_from_name:
  * @name: a string
  *
- * returns: corresponding #GOImageFormat.
+ * Returns: the corresponding #GOImageFormat.
  **/
 GOImageFormat
 go_image_get_format_from_name (char const *name)
@@ -552,10 +552,11 @@ go_image_draw (GOImage *image, cairo_t *cr)
  * go_image_get_thumbnail:
  * @image: #GOImage
  *
- * Generates a thumbnail for @image if not already done and returns it, adding
- a reference. The pixbuf is scaled so that its width and height are not larger
- * than 64 pixels, and preserving the aspect ratio.
- * Returns: (transfer full): the thumbnail for @image
+ * Generates a thumbnail for @image if not already done and returns it.
+ * The pixbuf is scaled so that its width and height are not larger than
+ * 64 pixels, preserving the aspect ratio.
+ *
+ * Returns: (transfer none): the thumbnail for @image
  **/
 GdkPixbuf const *
 go_image_get_thumbnail (GOImage *image)

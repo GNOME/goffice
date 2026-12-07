@@ -1667,6 +1667,13 @@
  * Returns: the results of the non-linear regression from the given initial
  * values.
  * The resulting parameters are placed back into @par.
+ *
+ * WARNING: this implementation is highly dubious and probably does not
+ * work.  It has been observed to return parameters that fit the data no
+ * better than the initial guess, and the reported @chi may be from a
+ * rejected trial step.  It has no callers in goffice or gnumeric.
+ *
+ * Deprecated: 0.10.63: highly dubious and probably does not work.
  **/
 
 /**
@@ -1690,6 +1697,13 @@
  * Returns: the results of the non-linear regression from the given initial
  * values.
  * The resulting parameters are placed back into @par.
+ *
+ * WARNING: this implementation is highly dubious and probably does not
+ * work.  It has been observed to return parameters that fit the data no
+ * better than the initial guess, and the reported @chi may be from a
+ * rejected trial step.  It has no callers in goffice or gnumeric.
+ *
+ * Deprecated: 0.10.63: highly dubious and probably does not work.
  **/
 
 /**

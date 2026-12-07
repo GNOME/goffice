@@ -124,7 +124,8 @@ cb_screen_changed (GOComboColor *cc, G_GNUC_UNUSED GdkScreen *previous_screen)
 
 	if (screen) {
 		GtkWidget *toplevel = gtk_widget_get_toplevel (GTK_WIDGET (cc->palette));
-		gtk_window_set_screen (GTK_WINDOW (toplevel), screen);
+		if (GTK_IS_WINDOW (toplevel))
+			gtk_window_set_screen (GTK_WINDOW (toplevel), screen);
 	}
 }
 

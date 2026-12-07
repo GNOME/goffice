@@ -397,7 +397,8 @@ go_conf_get_double (GOConfNode *node, gchar const *key)
  * @node: #GOConfNode
  * @key: non-%NULL string.
  *
- * Returns: the string value of @node's @key child as a string which the called needs to free
+ * Returns: (transfer full) (nullable): the string value of @node's @key
+ * child, or %NULL if it is not set.  The caller needs to free the string.
  **/
 gchar *
 go_conf_get_string (GOConfNode *node, gchar const *key)

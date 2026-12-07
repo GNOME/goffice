@@ -754,7 +754,7 @@ GSF_CLASS (GOFileSaver, go_file_saver,
  * after registering it with go_file_saver_register or
  * go_file_saver_register_as_default function.
  *
- * Returns: newly created #GOFileSaver object.
+ * Returns: (transfer full): newly created #GOFileSaver object.
  */
 GOFileSaver *
 go_file_saver_new (gchar const *id,
@@ -833,8 +833,8 @@ go_file_saver_get_mime_type (GOFileSaver const *fs)
  * go_file_saver_get_extension:
  * @fs: #GOFileSaver to query
  *
- * Returns: (nullable) (transfer none): The default extensions for files saved
- * by @fs.
+ * Returns: (nullable) (transfer none): The default extension for files
+ * saved by @fs.
  */
 gchar const *
 go_file_saver_get_extension (GOFileSaver const *fs)
@@ -1028,10 +1028,10 @@ cmp_int_less_than (gconstpointer list_i, gconstpointer i)
  * will be tried when reading a file. The higher the priority, the sooner it
  * will be tried. Default XML-based Gnumeric file opener is registered at
  * priority 50. Recommended range for @priority is [0, 100].
- * Reference count for the opener is incremented inside the function, but
- * you don't have to (and shouldn't) call g_object_unref on it if it's
- * floating object (for example, when you pass object newly created with
- * go_file_opener_new and not referenced anywhere).
+ *
+ * The reference count of @fo is incremented by the function.  The caller
+ * keeps its own reference and must release it with g_object_unref once the
+ * opener has been removed again with go_file_opener_unregister().
  */
 void
 go_file_opener_register (GOFileOpener *fo, gint priority)
@@ -1111,6 +1111,10 @@ default_file_saver_cmp_priority (gconstpointer a, gconstpointer b)
  *
  * Adds @fs saver to the list of available file savers, making it
  * available for the user when selecting file format for save.
+ *
+ * The reference count of @fs is incremented by the function.  The caller
+ * keeps its own reference and must release it with g_object_unref once the
+ * saver has been removed again with go_file_saver_unregister().
  */
 void
 go_file_saver_register (GOFileSaver *fs)
@@ -1141,6 +1145,10 @@ go_file_saver_register (GOFileSaver *fs)
  * The saver is also marked as default saver with given priority.
  * When Gnumeric needs default file saver, it chooses the one with the
  * highest priority. Recommended range for @priority is [0, 100].
+ *
+ * As with go_file_saver_register(), the reference count of @fs is
+ * incremented; the caller must release its own reference once the saver
+ * has been unregistered.
  */
 void
 go_file_saver_register_as_default (GOFileSaver *fs, gint priority)
@@ -1331,7 +1339,8 @@ go_file_saver_for_id (gchar const *id)
  * go_get_file_savers:
  *
  * Returns: (element-type GOFileSaver) (transfer none): list of known
- * #GOFileSaver types (do not modify list)
+ * #GOFileSaver types.  The list is owned by the file registry and must
+ * neither be modified nor freed.
  */
 GList *
 go_get_file_savers (void)
@@ -1343,7 +1352,8 @@ go_get_file_savers (void)
  * go_get_file_openers:
  *
  * Returns: (element-type GOFileOpener) (transfer none): list of known
- * #GOFileOpener types (do not modify list)
+ * #GOFileOpener types.  The list is owned by the file registry and must
+ * neither be modified nor freed.
  **/
 GList *
 go_get_file_openers (void)

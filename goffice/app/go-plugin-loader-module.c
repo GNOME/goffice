@@ -166,6 +166,12 @@ go_plugin_loader_module_unload_base (GOPluginLoader *loader, GOErrorInfo **ret_e
 	GOPluginLoaderModule *loader_module = GO_PLUGIN_LOADER_MODULE (loader);
 
 	GO_INIT_RET_ERROR_INFO (ret_error);
+
+	/* Nothing was loaded; unloading is a no-op.  In particular,
+	 * g_module_close must not be called with a NULL handle.  */
+	if (loader_module->handle == NULL)
+		return;
+
 	if (loader_module->plugin_shutdown != NULL) {
 		loader_module->plugin_shutdown (go_plugin_loader_get_plugin (loader), NULL);
 	}

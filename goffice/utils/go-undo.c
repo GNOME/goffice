@@ -41,7 +41,6 @@
  * GOUndoClass:
  * @base: base class.
  * @undo: undo.
-};
  **/
 
 /**
@@ -184,7 +183,7 @@ GSF_CLASS (GOUndoGroup, go_undo_group,
  *
  * This function creates a new undo group for compounding undo objects.
  *
- * Returns: a new, empty undo group.
+ * Returns: (transfer full): a new, empty undo group.
  **/
 GOUndoGroup *
 go_undo_group_new (void)

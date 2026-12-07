@@ -440,7 +440,7 @@ go_unichar_issign (gunichar uc)
  * Similar to g_utf8_strup and g_utf8_strup, except that this function
  * creates a string "Very Much Like: This, One".
  *
- * Return value: (transfer full): capitalized string.
+ * Returns: (transfer full): capitalized string.
  **/
 char *
 go_utf8_strcapital (const char *p, gssize len)
@@ -982,6 +982,8 @@ go_destroy_password (char *passwd)
  *
  * Like g_memdup or g_memdup2.  This function is meant to ease transition
  * to g_memdup2 without having to require very new glib.
+ *
+ * Returns: (transfer full) (nullable): a copy of @mem, or %NULL
  **/
 gpointer
 go_memdup (gconstpointer mem, gsize byte_size)
@@ -1002,6 +1004,8 @@ go_memdup (gconstpointer mem, gsize byte_size)
  *
  * Like go_memdup (@mem, @n_blocks * @block_size), but with overflow check.
  * Like a potential future g_memdup_n.
+ *
+ * Returns: (transfer full) (nullable): a copy of the memory, or %NULL
  **/
 gpointer
 go_memdup_n (gconstpointer mem, gsize n_blocks, gsize block_size)
@@ -1239,6 +1243,8 @@ go_object_properties_free (GSList *props)
  * @err: (out) (optional) (nullable): Error return if parsing fails
  * @handler: (scope call): Handler to call for each key-value pair.
  * @user: user pointer.
+ *
+ * Returns: %TRUE if @options was parsed successfully, %FALSE otherwise.
  */
 gboolean
 go_parse_key_value (const char *options,

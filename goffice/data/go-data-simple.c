@@ -516,7 +516,7 @@ go_data_vector_val_new (double *val, unsigned n, GDestroyNotify notify)
  * Returns: (transfer full): the newly created #GOData.
  **/
 GOData *
-go_data_vector_val_new_copy (double *val, unsigned n)
+go_data_vector_val_new_copy (double const *val, unsigned n)
 {
 	GODataVectorVal *res = g_object_new (GO_TYPE_DATA_VECTOR_VAL, NULL);
 	res->val = go_memdup_n (val, n, sizeof (double));

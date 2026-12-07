@@ -38,7 +38,7 @@
  * Intelligent pixbuf scaling.
  *
  * Deprecated: 0.9.6 use go_image_get_scaled_pixbuf() instead
- * Returns: a new GdkPixbuf reference.
+ * Returns: (transfer full): a new GdkPixbuf reference.
  **/
 /* FIXME: deprecate, use go_image_get_scaled_pixbuf instead*/
 GdkPixbuf *

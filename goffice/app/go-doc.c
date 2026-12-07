@@ -398,7 +398,7 @@ go_doc_set_pristine (GODoc *doc, gboolean pristine)
  *
  * This checks to see if the doc has ever been used (approximately)
  *
- * Return value: %TRUE if we can discard this doc.
+ * Returns: %TRUE if we can discard this doc.
  **/
 gboolean
 go_doc_is_pristine (GODoc const *doc)
@@ -596,8 +596,8 @@ go_doc_get_saved_state (GODoc *doc)
  * @doc: a #GODoc
  * @id: the image name
  *
- * Return value: (transfer none) (nullable): the #GOImage is one exist with
- * name @id.
+ * Returns: (transfer none) (nullable): the #GOImage with name @id, or
+ * %NULL if there is none.
  **/
 GOImage *
 go_doc_get_image (GODoc *doc, char const *id)
@@ -618,8 +618,9 @@ go_doc_get_image (GODoc *doc, char const *id)
  * Adds @image to the document if no such image already exists. The name of
  * the returned image might be different from @id, even if given.
  *
- * Returns: (transfer none): either @image, in which case the document adds a reference on it, or
- * an identical image for which the owner does not own a reference.
+ * Returns: (transfer none) (nullable): either @image, in which case the
+ * document adds a reference on it, or an identical image for which the
+ * caller does not own a reference.
  **/
 GOImage *
 go_doc_add_image (GODoc *doc, char const *id, GOImage *image)
@@ -664,7 +665,8 @@ go_doc_add_image (GODoc *doc, char const *id, GOImage *image)
  * go_doc_get_images:
  * @doc: #GODoc
  *
- * Returns: (transfer none): the images registered inside the document
+ * Returns: (nullable) (transfer none): the images registered inside the
+ * document, or %NULL if there is none
  **/
 GHashTable *
 go_doc_get_images (GODoc *doc)
@@ -912,7 +914,8 @@ go_doc_end_read	(GODoc *doc)
  * This function must be called after a call to go_doc_init_read(), otherwise
  * it will emit a critical and return %NULL.
  *
- * Returns: (transfer none): the found or created #GOImage.
+ * Returns: (transfer none) (nullable): the found or created #GOImage,
+ * or %NULL on error.
  **/
 GOImage *
 go_doc_image_fetch (GODoc *doc, char const *id, GType type)

@@ -1032,7 +1032,10 @@ go_path_copy_restricted (GOPath const *path, gssize start, gssize end)
  * @path2: #GOPath
  *
  * Appends @path2 at the end of @path1.
- * Returns: @path1
+ *
+ * Returns: (transfer none): @path1, extended in place.  If @path1 is
+ * %NULL, a newly allocated copy of @path2 is returned instead and the
+ * caller owns that copy.
  */
 GOPath *
 go_path_append (GOPath *path1, GOPath const *path2)

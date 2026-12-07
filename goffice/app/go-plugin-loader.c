@@ -85,7 +85,7 @@ go_plugin_loader_set_plugin (GOPluginLoader *l, GOPlugin *p)
  * go_plugin_loader_set_attributes:
  * @l: a #GOPluginLoader
  * @attrs: the module attributes
- * @err: (out) (nullable): location to store error information
+ * @err: (out) (not optional): location to store error information
  *
  * Sets the attributes of the module loaded by @l.
  **/
@@ -105,7 +105,7 @@ go_plugin_loader_set_attributes (GOPluginLoader *loader, GHashTable *attrs,
 /**
  * go_plugin_loader_load_base:
  * @l: a #GOPluginLoader
- * @err: (out) (nullable): location to store error information
+ * @err: (out) (not optional): location to store error information
  *
  * Loads the base of @l without activating any service.
  **/
@@ -129,7 +129,7 @@ go_plugin_loader_load_base (GOPluginLoader *loader, GOErrorInfo **err)
 /**
  * go_plugin_loader_unload_base:
  * @l: a #GOPluginLoader
- * @err: (out) (nullable): location to store error information
+ * @err: (out) (not optional): location to store error information
  *
  * Unloads the base of @l if possible.
  **/
@@ -152,7 +152,7 @@ go_plugin_loader_unload_base (GOPluginLoader *loader, GOErrorInfo **err)
  * go_plugin_loader_load_service:
  * @l: a #GOPluginLoader
  * @s: the #GOPluginService to load
- * @err: (out) (nullable): location to store error information
+ * @err: (out) (not optional): location to store error information
  *
  * Loads the service @s using @l.
  **/
@@ -198,7 +198,7 @@ go_plugin_loader_load_service (GOPluginLoader *l, GOPluginService *s, GOErrorInf
  * go_plugin_loader_unload_service:
  * @l: a #GOPluginLoader
  * @s: the #GOPluginService to unload
- * @err: (out) (nullable): location to store error information
+ * @err: (out) (not optional): location to store error information
  *
  * Unloads the service @s using @l, if possible.
  **/

@@ -8,7 +8,11 @@
  * Note that go-format is covered in test-format.c
  */
 
+#include <goffice/goffice-config.h>
 #include <goffice/goffice.h>
+#include <goffice/utils/go-svg.h>
+#include <goffice/utils/go-spectre.h>
+#include <goffice/utils/go-emf.h>
 #ifdef CAIRO_HAS_PDF_SURFACE
 #include <cairo-pdf.h>
 #endif
@@ -10202,6 +10206,456 @@ test_image_new_from_file (void)
 	g_free (png);
 }
 
+/* ---- go-pixbuf.c, go-svg.c, go-spectre.c vfuncs ---- */
+
+enum { IMGXML_ROOT, IMGXML_IMAGE };
+
+static void
+image_xml_attrs (GsfXMLIn *xin, xmlChar const **attrs)
+{
+	go_image_load_attrs (GO_IMAGE (xin->user_state), xin, attrs);
+}
+
+static void
+image_xml_data (GsfXMLIn *xin, G_GNUC_UNUSED GsfXMLBlob *blob)
+{
+	go_image_load_data (GO_IMAGE (xin->user_state), xin);
+}
+
+static gboolean
+image_from_xml (GOImage *image, const char *xml)
+{
+	static GsfXMLInNode const dtd[] = {
+		GSF_XML_IN_NODE (IMGXML_ROOT, IMGXML_ROOT, -1, "Root",
+				 GSF_XML_NO_CONTENT, NULL, NULL),
+		GSF_XML_IN_NODE (IMGXML_ROOT, IMGXML_IMAGE, -1, "GOImage",
+				 GSF_XML_CONTENT, &image_xml_attrs, &image_xml_data),
+		GSF_XML_IN_NODE_END
+	};
+	static GsfXMLInDoc *doc = NULL;
+	GsfInput *in;
+	gboolean ok;
+
+	if (!doc) {
+		doc = gsf_xml_in_doc_new (dtd, NULL);
+		go_xml_in_doc_dispose_on_exit (&doc);
+	}
+	in = gsf_input_memory_new ((const guint8 *) xml, strlen (xml), FALSE);
+	ok = gsf_xml_in_doc_parse (doc, in, image);
+	g_object_unref (in);
+	return ok;
+}
+
+static char *
+image_to_xml (GOImage *image)
+{
+	GsfOutput *mem = gsf_output_memory_new ();
+	GsfXMLOut *xml = gsf_xml_out_new (mem);
+	char *res;
+
+	gsf_xml_out_start_element (xml, "Root");
+	go_image_save (image, xml);
+	gsf_xml_out_end_element (xml);
+	g_object_unref (xml);
+	gsf_output_close (mem);
+	res = g_strndup ((const char *) gsf_output_memory_get_bytes (GSF_OUTPUT_MEMORY (mem)),
+			 gsf_output_size (mem));
+	g_object_unref (mem);
+	return res;
+}
+
+static void
+test_pixbuf_vfuncs (void)
+{
+	GdkPixbuf *pb = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 4, 4);
+	GdkPixbuf *pb2 = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 4, 4);
+	GOImage *img, *img2;
+	GdkPixbuf *scaled;
+	cairo_surface_t *surface;
+	cairo_t *cr;
+
+	gdk_pixbuf_fill (pb, 0xff0000ff);
+	gdk_pixbuf_fill (pb2, 0x00ff00ff);
+	img = go_pixbuf_new_from_pixbuf (pb);
+	img2 = go_pixbuf_new_from_pixbuf (pb2);
+	g_object_unref (pb);
+	g_object_unref (pb2);
+
+	g_assert_cmpint (go_pixbuf_get_rowstride (GO_PIXBUF (img)), ==, 16);
+
+	/* The class differ compares pixels, not pointers.  */
+	g_assert_true (go_image_differ (img, img2));
+	g_assert_true (go_image_differ (img2, img));
+
+	scaled = go_image_get_scaled_pixbuf (img, 2, 2);
+	g_assert_nonnull (scaled);
+	g_assert_cmpint (gdk_pixbuf_get_width (scaled), ==, 2);
+	g_assert_cmpint (gdk_pixbuf_get_height (scaled), ==, 2);
+	g_object_unref (scaled);
+
+	/* Drawing converts the pixbuf to cairo and paints it.  */
+	surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 4, 4);
+	cr = cairo_create (surface);
+	go_image_draw (img, cr);
+	cairo_destroy (cr);
+	cairo_surface_destroy (surface);
+
+	g_object_unref (img2);
+	g_object_unref (img);
+}
+
+static void
+test_pixbuf_save_load (void)
+{
+	GdkPixbuf *pb = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 3, 2);
+	GOImage *src;
+	GOImage *dst;
+	char *xml;
+	gboolean ok;
+
+	/* go_pixbuf_save needs encoded data; an image built from PNG data has
+	 * both the data and the pixbuf.  */
+	{
+		gchar *buf = NULL;
+		gsize len = 0;
+
+		gdk_pixbuf_save_to_buffer (pb, &buf, &len, "png", NULL, NULL);
+		src = go_image_new_from_data ("png", (guint8 const *) buf, len,
+					      NULL, NULL);
+		g_free (buf);
+	}
+	g_assert_true (GO_IS_PIXBUF (src));
+	go_image_set_name (src, "pixbuf");
+	xml = image_to_xml (src);
+	g_assert_nonnull (strstr (xml, "image-type=\"png\""));
+
+	dst = go_pixbuf_new_from_pixbuf (NULL);
+	ok = image_from_xml (dst, xml);
+	g_assert_true (ok);
+	assert_close (go_image_get_width (dst), 3);
+	assert_close (go_image_get_height (dst), 2);
+	g_assert_nonnull (go_image_get_pixbuf (dst));
+	g_object_unref (dst);
+	g_free (xml);
+
+	/* The raw-pixel variant goes through cairo_to_pixbuf.  */
+	{
+		guint8 raw[4 * 4 * 4] = { 0 };
+		char *b64 = g_base64_encode (raw, sizeof (raw));
+
+		xml = g_strdup_printf (
+			"<Root><GOImage type=\"GOPixbuf\" name=\"raw\" "
+			"width=\"4\" height=\"4\" rowstride=\"16\" "
+			"image-type=\"png\">%s</GOImage></Root>", b64);
+		dst = go_pixbuf_new_from_pixbuf (NULL);
+		ok = image_from_xml (dst, xml);
+		g_assert_true (ok);
+		g_assert_nonnull (go_image_get_pixbuf (dst));
+		g_object_unref (dst);
+		g_free (xml);
+		g_free (b64);
+	}
+
+	g_object_unref (src);
+	g_object_unref (pb);
+}
+
+static void
+test_svg_vfuncs (void)
+{
+	static const char svg[] =
+		"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"6\">"
+		"<rect width=\"8\" height=\"6\" fill=\"#ff0000\"/></svg>";
+	GOImage *image = go_image_new_from_data ("svg", (guint8 const *) svg,
+						 strlen (svg), NULL, NULL);
+	GOImage *dup;
+	GdkPixbuf *pb;
+	char *xml;
+	cairo_surface_t *surface;
+	cairo_t *cr;
+
+	if (image == NULL) {
+		g_test_skip ("SVG support is not available");
+		return;
+	}
+	g_assert_true (GO_IS_SVG (image));
+	assert_close (go_image_get_width (image), 8);
+	assert_close (go_image_get_height (image), 6);
+
+	pb = go_image_get_pixbuf (image);
+	g_assert_nonnull (pb);
+	g_assert_cmpint (gdk_pixbuf_get_width (pb), ==, 8);
+	g_object_unref (pb);
+
+	pb = go_image_get_scaled_pixbuf (image, 4, 3);
+	g_assert_nonnull (pb);
+	g_object_unref (pb);
+
+	surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 8, 6);
+	cr = cairo_create (surface);
+	go_image_draw (image, cr);
+	cairo_destroy (cr);
+	cairo_surface_destroy (surface);
+
+	dup = go_image_new_from_data ("svg", (guint8 const *) svg, strlen (svg),
+				      NULL, NULL);
+	g_assert_nonnull (dup);
+	g_assert_false (go_image_differ (image, dup));
+	g_object_unref (dup);
+
+	/* XML round trip.  */
+	go_image_set_name (image, "svg");
+	xml = image_to_xml (image);
+	dup = go_image_new_for_format ("svg");
+	g_assert_nonnull (dup);
+	g_assert_true (image_from_xml (dup, xml));
+	assert_close (go_image_get_width (dup), 8);
+	g_assert_nonnull (go_image_get_pixbuf (dup));
+	g_object_unref (dup);
+	g_free (xml);
+
+	/* Loading from a file.  */
+	{
+		char *dir = g_dir_make_tmp ("test-util-svg-XXXXXX", NULL);
+		char *file = g_build_filename (dir, "picture.svg", NULL);
+		GOImage *file_image;
+
+		g_assert_true (g_file_set_contents (file, svg, -1, NULL));
+		file_image = go_image_new_from_file (file, NULL);
+		g_assert_nonnull (file_image);
+		g_assert_true (GO_IS_SVG (file_image));
+		g_object_unref (file_image);
+		g_remove (file);
+		g_remove (dir);
+		g_free (file);
+		g_free (dir);
+	}
+
+	g_object_unref (image);
+}
+
+static void
+test_spectre_vfuncs (void)
+{
+	static const char ps[] =
+		"%!PS-Adobe-2.0 EPSF-2.0\n"
+		"%%BoundingBox: 0 0 10 12\n"
+		"newpath 0 0 moveto 10 12 lineto stroke showpage\n";
+	GOImage *image = go_image_new_from_data ("eps", (guint8 const *) ps,
+						 strlen (ps), NULL, NULL);
+	GOImage *dup;
+	char *xml;
+
+	if (image == NULL) {
+		g_test_skip ("EPS support is not available");
+		return;
+	}
+	g_assert_true (GO_IS_SPECTRE (image));
+	assert_close (go_image_get_width (image), 10);
+	assert_close (go_image_get_height (image), 12);
+
+	dup = go_image_new_from_data ("eps", (guint8 const *) ps, strlen (ps),
+				      NULL, NULL);
+	g_assert_nonnull (dup);
+	g_assert_false (go_image_differ (image, dup));
+	g_object_unref (dup);
+
+	/* XML round trip.  */
+	go_image_set_name (image, "eps");
+	xml = image_to_xml (image);
+	dup = go_image_new_for_format ("eps");
+	g_assert_nonnull (dup);
+	g_assert_true (image_from_xml (dup, xml));
+	/* The dimensions come from the PS file when it is loaded, not from
+	 * the XML attributes.  */
+	g_assert_cmpfloat (go_image_get_width (dup), >, 0.);
+	g_object_unref (dup);
+	g_free (xml);
+
+	g_object_unref (image);
+}
+
+/* A GOImage subclass that keeps the base class fallbacks.  */
+typedef struct {
+	GOImage base;
+} PlainImage;
+
+typedef GOImageClass PlainImageClass;
+
+static void plain_image_class_init (PlainImageClass *klass);
+static void plain_image_init (PlainImage *image);
+GType plain_image_get_type (void);
+G_DEFINE_TYPE (PlainImage, plain_image, GO_TYPE_IMAGE)
+
+static void
+plain_image_class_init (G_GNUC_UNUSED PlainImageClass *klass)
+{
+	/* The GOImage draw/get_pixbuf/get_scaled_pixbuf fallbacks stay.  */
+}
+
+static void
+plain_image_init (G_GNUC_UNUSED PlainImage *image)
+{
+}
+
+static void
+test_image_fallbacks (void)
+{
+	PlainImage *plain = g_object_new (plain_image_get_type (),
+					  "width", 3, "height", 3, NULL);
+	GOImage *image = GO_IMAGE (plain);
+	GdkPixbuf *pb;
+	cairo_surface_t *surface;
+	cairo_t *cr;
+
+	/* A pixbuf makes the fallback draw take its pixbuf branch.  */
+	image->pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, TRUE, 8, 3, 3);
+	surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 3, 3);
+	cr = cairo_create (surface);
+	go_image_draw (image, cr);
+	cairo_destroy (cr);
+	cairo_surface_destroy (surface);
+	g_clear_object (&image->pixbuf);
+
+	/* Without a pixbuf the fallback uses the built-in placeholder icon
+	 * that libgoffice_init registers; that needs a display.  */
+	if (gdk_screen_get_default () != NULL) {
+		pb = go_image_get_pixbuf (image);
+		if (pb != NULL) {
+			GdkPixbuf *scaled = go_image_get_scaled_pixbuf (image, 2, 2);
+
+			g_assert_nonnull (scaled);
+			g_object_unref (scaled);
+			g_object_unref (pb);
+		}
+	} else
+		g_test_skip ("no display for the placeholder icon");
+
+	g_object_unref (plain);
+}
+
+static void
+test_gdk_pixbuf_helpers (void)
+{
+	GdkPixbuf *src = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 4, 4);
+	GdkPixbuf *scaled, *tiled, *cached;
+	char *dir, *file;
+
+	gdk_pixbuf_fill (src, 0xff0000ff);
+
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	scaled = go_gdk_pixbuf_intelligent_scale (src, 2, 2);
+	G_GNUC_END_IGNORE_DEPRECATIONS
+	g_assert_nonnull (scaled);
+	g_assert_cmpint (gdk_pixbuf_get_width (scaled), ==, 2);
+	g_assert_cmpint (gdk_pixbuf_get_height (scaled), ==, 2);
+	g_object_unref (scaled);
+
+	/* Small enough: the same pixbuf comes back.  */
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	scaled = go_gdk_pixbuf_intelligent_scale (src, 10, 10);
+	G_GNUC_END_IGNORE_DEPRECATIONS
+	g_assert_true (scaled == src);
+	g_object_unref (scaled);
+
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	tiled = go_gdk_pixbuf_tile (src, 9, 7);
+	G_GNUC_END_IGNORE_DEPRECATIONS
+	g_assert_nonnull (tiled);
+	g_assert_cmpint (gdk_pixbuf_get_width (tiled), ==, 9);
+	g_assert_cmpint (gdk_pixbuf_get_height (tiled), ==, 7);
+	g_object_unref (tiled);
+
+	/* File access and the cache.  */
+	dir = g_dir_make_tmp ("test-util-gdkpixbuf-XXXXXX", NULL);
+	file = g_build_filename (dir, "picture.png", NULL);
+	g_assert_true (gdk_pixbuf_save (src, file, "png", NULL, NULL));
+
+	scaled = go_gdk_pixbuf_load_from_file (file);
+	g_assert_nonnull (scaled);
+	g_object_unref (scaled);
+	cached = go_gdk_pixbuf_get_from_cache (file);
+	g_assert_nonnull (cached);
+	g_assert_true (cached == go_gdk_pixbuf_get_from_cache (file));
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	scaled = go_gdk_pixbuf_new_from_file (file);
+	G_GNUC_END_IGNORE_DEPRECATIONS
+	g_assert_nonnull (scaled);
+	g_object_unref (scaled);
+
+	g_remove (file);
+	g_remove (dir);
+	g_free (file);
+	g_free (dir);
+	g_object_unref (src);
+}
+
+/* ---- go-emf.c basics (no EMF parser in this build) ---- */
+
+static void
+test_emf_vfuncs (void)
+{
+	static const guint8 junk[] = {
+		0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00
+	};
+	GOImage *img;
+	GOImage *dup;
+	char *xml;
+
+	img = go_image_new_from_data ("emf", junk, sizeof (junk), NULL, NULL);
+	if (img == NULL) {
+		g_test_skip ("EMF support is not available");
+		return;
+	}
+	g_assert_true (GO_IS_EMF (img));
+	g_assert_nonnull (go_image_get_data (img, NULL));
+
+	/* The canvas needs a display.  */
+	if (gdk_screen_get_default () != NULL) {
+		GObject *canvas = go_emf_get_canvas (GO_EMF (img));
+
+		if (canvas != NULL)
+			g_object_unref (canvas);
+	}
+
+	dup = go_image_new_from_data ("emf", junk, sizeof (junk), NULL, NULL);
+	g_assert_nonnull (dup);
+	g_assert_false (go_image_differ (img, dup));
+	g_object_unref (dup);
+
+	/* XML round trip.  */
+	go_image_set_name (img, "emf");
+	xml = image_to_xml (img);
+	dup = go_image_new_for_format ("emf");
+	g_assert_nonnull (dup);
+	g_assert_true (image_from_xml (dup, xml));
+	g_assert_false (go_image_differ (img, dup));
+	g_object_unref (dup);
+	g_free (xml);
+
+	/* From a file.  */
+	{
+		char *dir = g_dir_make_tmp ("test-util-emf-XXXXXX", NULL);
+		char *file = g_build_filename (dir, "picture.emf", NULL);
+		GOImage *file_image;
+
+		g_assert_true (g_file_set_contents (file, (const char *) junk,
+						    sizeof (junk), NULL));
+		file_image = go_image_new_from_file (file, NULL);
+		if (file_image != NULL) {
+			g_assert_true (GO_IS_EMF (file_image));
+			g_object_unref (file_image);
+		}
+		g_remove (file);
+		g_remove (dir);
+		g_free (file);
+		g_free (dir);
+	}
+
+	g_object_unref (img);
+}
+
 static void
 register_image_tests (void)
 {
@@ -10222,6 +10676,13 @@ register_image_tests (void)
 	g_test_add_func ("/utils/go-image/get_info", test_image_get_info);
 	g_test_add_func ("/utils/go-image/new_from_data", test_image_new_from_data);
 	g_test_add_func ("/utils/go-image/new_from_file", test_image_new_from_file);
+	g_test_add_func ("/utils/go-image/pixbuf-vfuncs", test_pixbuf_vfuncs);
+	g_test_add_func ("/utils/go-image/pixbuf-save-load", test_pixbuf_save_load);
+	g_test_add_func ("/utils/go-image/svg-vfuncs", test_svg_vfuncs);
+	g_test_add_func ("/utils/go-image/spectre-vfuncs", test_spectre_vfuncs);
+	g_test_add_func ("/utils/go-image/emf-vfuncs", test_emf_vfuncs);
+	g_test_add_func ("/utils/go-image/fallbacks", test_image_fallbacks);
+	g_test_add_func ("/utils/go-gdk-pixbuf/helpers", test_gdk_pixbuf_helpers);
 }
 
 /* ------------------------------------------------------------------ */
@@ -12561,6 +13022,48 @@ test_style_load_font_marker_text (void)
 	g_object_unref (s);
 }
 
+/* Loading a style with an image fill fetches the image from the
+ * document and round-trips the tiling name.  */
+static void
+test_style_load_fill_image (void)
+{
+	static GsfXMLInNode const dtd[] = {
+		GSF_XML_IN_NODE (ROOT, ROOT, -1, "Root", GSF_XML_NO_CONTENT, NULL, NULL),
+		GSF_XML_IN_NODE (ROOT, STYLE, -1, "Style", GSF_XML_NO_CONTENT, &style_xml_start, NULL),
+		GSF_XML_IN_NODE_END
+	};
+	const char *xml =
+		"<Root><Style type=\"GOStyle\">"
+		"<fill type=\"image\" auto-type=\"false\" is-auto=\"false\" auto-fore=\"false\">"
+		"<image type=\"wallpaper\" name=\"fill-image\" type-name=\"GOPixbuf\"/>"
+		"</fill></Style></Root>";
+	GODoc *doc = GO_DOC (g_object_new (GO_TYPE_DOC, NULL));
+	GOStyle *s = go_style_new ();
+	GsfXMLInDoc *doc_in = gsf_xml_in_doc_new (dtd, NULL);
+	GsfInput *in = gsf_input_memory_new ((const guint8 *) xml, strlen (xml), FALSE);
+	char *saved;
+
+	go_doc_init_read (doc, in);
+	g_assert_true (gsf_xml_in_doc_parse (doc_in, in, s));
+	go_doc_end_read (doc);
+	g_object_unref (in);
+
+	g_assert_cmpint (s->fill.type, ==, GO_STYLE_FILL_IMAGE);
+	g_assert_nonnull (s->fill.image.image);
+	g_assert_cmpint (s->fill.image.type, ==, GO_IMAGE_WALLPAPER);
+	g_assert_cmpstr (go_image_get_name (s->fill.image.image), ==, "fill-image");
+
+	/* Saving writes the tiling name.  */
+	saved = style_to_xml (s);
+	g_assert_nonnull (strstr (saved, "type=\"wallpaper\""));
+	g_assert_nonnull (strstr (saved, "name=\"fill-image\""));
+	g_free (saved);
+
+	gsf_xml_in_doc_free (doc_in);
+	g_object_unref (s);
+	g_object_unref (doc);
+}
+
 static void
 register_style_tests (void)
 {
@@ -12584,6 +13087,7 @@ register_style_tests (void)
 	g_test_add_func ("/utils/go-style/load/line", test_style_load_line);
 	g_test_add_func ("/utils/go-style/load/booleans", test_style_load_booleans);
 	g_test_add_func ("/utils/go-style/load/fill", test_style_load_fill);
+	g_test_add_func ("/utils/go-style/load/fill-image", test_style_load_fill_image);
 	g_test_add_func ("/utils/go-style/load/font_marker_text", test_style_load_font_marker_text);
 }
 
@@ -13104,6 +13608,12 @@ test_pango_attr_types (void)
 	g_assert_false (pango_attribute_equal (attr, copy));
 	pango_attribute_destroy (copy);
 	pango_attribute_destroy (attr);
+
+	/* The deprecated type accessors return the same types.  */
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	g_assert_true (go_pango_attr_subscript_get_type () == sub);
+	g_assert_true (go_pango_attr_superscript_get_type () == sup);
+	G_GNUC_END_IGNORE_DEPRECATIONS
 }
 
 static void
@@ -14077,6 +14587,56 @@ register_file_tests (void)
 }
 
 /* ------------------------------------------------------------------ */
+/* goffice-utils.c, go-mml-to-itex.c                                   */
+/* ------------------------------------------------------------------ */
+
+static void
+test_go_uuid (void)
+{
+	char *a = go_uuid ();
+	char *b = go_uuid ();
+
+	g_assert_nonnull (a);
+	g_assert_cmpuint (strlen (a), ==, 36);
+	g_assert_cmpint (a[8], ==, '-');
+	g_assert_cmpint (a[13], ==, '-');
+	g_assert_cmpint (a[18], ==, '-');
+	g_assert_cmpint (a[23], ==, '-');
+	g_assert_cmpstr (a, !=, b);
+	g_free (a);
+	g_free (b);
+}
+
+static void
+test_mathml_to_itex (void)
+{
+	char *buf = NULL;
+	int length = 0;
+	gboolean compact = TRUE;
+
+	g_assert_false (go_mathml_to_itex (NULL, &buf, &length, &compact, NULL));
+	g_assert_false (go_mathml_to_itex ("", &buf, &length, &compact, NULL));
+
+	/* Needs the mmlitex stylesheet from the installed data directory.  */
+	if (!go_mathml_to_itex ("<math><mi>x</mi><mo>+</mo><mn>1</mn></math>",
+				&buf, &length, &compact, NULL)) {
+		g_test_skip ("mmlitex stylesheet is not installed");
+		return;
+	}
+	g_assert_nonnull (buf);
+	g_assert_cmpint (length, ==, (int) strlen (buf));
+	g_assert_cmpstr (buf, ==, "x+1");
+	g_free (buf);
+}
+
+static void
+register_misc_utils_tests (void)
+{
+	g_test_add_func ("/utils/goffice-utils/uuid", test_go_uuid);
+	g_test_add_func ("/utils/go-mml-to-itex/convert", test_mathml_to_itex);
+}
+
+/* ------------------------------------------------------------------ */
 
 int
 main (int argc, char **argv)
@@ -14122,6 +14682,7 @@ main (int argc, char **argv)
 	register_persist_tests ();
 	register_pango_extras_tests ();
 	register_file_tests ();
+	register_misc_utils_tests ();
 
 	int res = g_test_run ();
 	libgoffice_shutdown ();

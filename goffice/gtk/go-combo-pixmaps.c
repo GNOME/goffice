@@ -85,7 +85,8 @@ go_combo_pixmaps_screen_changed (GtkWidget *widget, G_GNUC_UNUSED GdkScreen *pre
 	GOComboPixmaps *combo = GO_COMBO_PIXMAPS (widget);
 	GdkScreen *screen = gtk_widget_get_screen (widget);
 	GtkWidget *toplevel = gtk_widget_get_toplevel (combo->grid);
-	gtk_window_set_screen (GTK_WINDOW (toplevel), screen);
+	if (GTK_IS_WINDOW (toplevel))
+		gtk_window_set_screen (GTK_WINDOW (toplevel), screen);
 }
 
 static void
