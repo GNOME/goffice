@@ -61,7 +61,7 @@
  * Since: 0.9.9
  * Returns: (transfer full): newly created button
  **/
-GtkWidget*
+GtkWidget *
 go_gtk_button_build_with_stock (char const *text, char const* stock_id)
 {
 	GtkStockItem item;
@@ -85,7 +85,7 @@ go_gtk_button_build_with_stock (char const *text, char const* stock_id)
  * Deprecated: 0.9.6., use go_gtk_button_build_with_stock().
  * Returns: (transfer full): newly created button
  **/
-GtkWidget*
+GtkWidget *
 go_gtk_button_new_with_stock (char const *text, char const* stock_id)
 {
 	return go_gtk_button_build_with_stock (text, stock_id);
@@ -102,7 +102,7 @@ go_gtk_button_new_with_stock (char const *text, char const* stock_id)
  *
  * Returns: (transfer none): newly created button
  **/
-GtkWidget*
+GtkWidget *
 go_gtk_dialog_add_button (GtkDialog *dialog, char const* text, char const* stock_id,
 			  gint response_id)
 {
@@ -184,7 +184,7 @@ apply_ui_from_file (GtkBuilder *gui, GsfInput *src, const char *uifile,
  * Data may be compressed, regardless of source.
  *
  * Since 0.9.6
- * Returns: (transfer full): a new #GtkBuilder or %NULL
+ * Returns: (transfer full) (nullable): a new #GtkBuilder
  **/
 GtkBuilder *
 go_gtk_builder_load (char const *uifile,
@@ -278,7 +278,7 @@ go_gtk_builder_load (char const *uifile,
  * Simple utility to open ui files.
  *
  * Deprecated: 0.9.6, use go_gtk_builder_load().
- * Returns: (transfer full): a new #GtkBuilder or %NULL
+ * Returns: (transfer full) (nullable): a new #GtkBuilder
  **/
 GtkBuilder *
 go_gtk_builder_new (char const *uifile,
@@ -303,7 +303,7 @@ go_gtk_builder_new (char const *uifile,
  * Data may be compressed, regardless of source.
  *
  * Since: 0.9.6
- * Returns: (transfer full): a new #GtkBuilder or %NULL
+ * Returns: (transfer full) (nullable): a new #GtkBuilder
  **/
 GtkBuilder *
 go_gtk_builder_load_internal (char const *uifile,
@@ -337,11 +337,11 @@ go_gtk_builder_load_internal (char const *uifile,
  * Returns: the signal id.
  **/
 gulong
-go_gtk_builder_signal_connect	(GtkBuilder	*gui,
-				 gchar const	*instance_name,
-				 gchar const	*detailed_signal,
-				 GCallback	 c_handler,
-				 gpointer	 data)
+go_gtk_builder_signal_connect (GtkBuilder	*gui,
+			       gchar const	*instance_name,
+			       gchar const	*detailed_signal,
+			       GCallback	 c_handler,
+			       gpointer	 data)
 {
 	GObject *obj;
 	g_return_val_if_fail (gui != NULL, 0);
@@ -384,7 +384,7 @@ go_gtk_builder_signal_connect_swapped (GtkBuilder	*gui,
  * Simple wrapper around gtk_builder_get_object() which returns the object
  * as a #GtkWidget.
  *
- * Returns: (transfer none): the widget or %NULL.
+ * Returns: (transfer none) (nullable): the widget.
  **/
 GtkWidget *
 go_gtk_builder_get_widget (GtkBuilder *gui, char const *widget_name)
@@ -400,7 +400,7 @@ go_gtk_builder_get_widget (GtkBuilder *gui, char const *widget_name)
  * Searches the #GtkComboBox in @gui and ensures it has a model and a
  * renderer appropriate for using with #gtk_combo_box_append_text and friends.
  *
- * Returns: (transfer none): the #GtkComboBox or %NULL.
+ * Returns: (transfer none) (nullable): the #GtkComboBox.
  **/
 GtkComboBox *
 go_gtk_builder_combo_box_init_text (GtkBuilder *gui, char const *widget_name)
@@ -990,7 +990,7 @@ gui_image_chooser_new (gboolean is_save)
  * @toplevel: #GtkWindow
  * @initial: (nullable): initial image URI
  *
- * Returns: (transfer full) (nullable): the selected image URI or %NULL.
+ * Returns: (transfer full) (nullable): the selected image URI.
  **/
 char *
 go_gtk_select_image (GtkWindow *toplevel, char const *initial)
@@ -1004,7 +1004,7 @@ go_gtk_select_image (GtkWindow *toplevel, char const *initial)
  * @initial: (nullable): initial image URI
  * @extra: (nullable): extra widget for the file chooser
  *
- * Returns: (transfer full) (nullable): the selected image URI or %NULL.
+ * Returns: (transfer full) (nullable): the selected image URI.
  **/
 char *
 go_gtk_select_image_with_extra_widget (GtkWindow *toplevel, char const *initial, GtkWidget *extra)
@@ -1078,14 +1078,14 @@ cb_format_combo_changed (GtkComboBox *combo, SaveInfoState *state)
 /**
  * go_gui_get_image_save_info:
  * @toplevel: a #GtkWindow
- * @supported_formats: (element-type void): a #GSList of supported file formats
+ * @supported_formats: (element-type GOImageFormat): a #GSList of supported file formats
  * @ret_format: (out) (optional): default file format
  * @resolution: (out) (optional): export resolution
  *
  * Opens a file chooser and lets user choose file URI and format in a list of
  * supported ones.
  *
- * Returns: file URI string
+ * Returns: (transfer full) (nullable): file URI string
  **/
 char *
 go_gui_get_image_save_info (GtkWindow *toplevel, GSList *supported_formats,
@@ -1406,7 +1406,7 @@ go_gtk_help_button_init (GtkWidget *w, char const *data_dir, char const *app, ch
 /**
  * go_gtk_url_is_writeable:
  * @parent: #GtkWindow
- * @uri: the uri to test.
+ * @uri: (nullable): the uri to test.
  * @overwrite_by_default: gboolean
  *
  * Check if it makes sense to try saving.
@@ -1417,7 +1417,7 @@ go_gtk_help_button_init (GtkWidget *w, char const *data_dir, char const *app, ch
  * FIXME: The message boxes should really be children of the file selector,
  * not the workbook.
  *
- * Returns: %TRUE if @url is writable
+ * Returns: %TRUE if @uri is writable
  **/
 gboolean
 go_gtk_url_is_writeable (GtkWindow *parent, char const *uri,
@@ -1427,7 +1427,7 @@ go_gtk_url_is_writeable (GtkWindow *parent, char const *uri,
 	char *filename;
 
 	if (uri == NULL || uri[0] == '\0')
-		result = FALSE;
+		return FALSE;
 
 	filename = go_filename_from_uri (uri);
 	if (!filename)
@@ -1468,7 +1468,7 @@ go_gtk_url_is_writeable (GtkWindow *parent, char const *uri,
 /**
  * go_gtk_dialog_run:
  * @dialog: #GtkDialog
- * @parent: #GtkWindow
+ * @parent: (nullable): #GtkWindow
  *
  * Pop up a dialog as child of a window.
  *
@@ -1535,7 +1535,7 @@ go_gtk_notice_dialog (GtkWindow *parent, GtkMessageType type,
 /**
  * go_gtk_notice_nonmodal_dialog:
  * @parent: (nullable): #GtkWindow
- * @ref: (inout) (nullable): pointer to a #GtkWidget
+ * @ref: (inout) (not optional) (nullable): pointer to a #GtkWidget
  * @type: #GtkMessageType
  * @format: printf-style format string
  * @...: arguments for @format
@@ -1761,8 +1761,8 @@ go_menu_position_below (GtkMenu  *menu,
  * This function is a simple convenience wrapper for
  * g_app_info_launch_default_for_uri().
  *
- * Returns: %NULL on success, or a newly allocated #GError if something
- * went wrong.
+ * Returns: (transfer full) (nullable): %NULL on success, or a newly allocated
+ * #GError if something went wrong.
  **/
 GError *
 go_gtk_url_show (gchar const *url, GdkScreen *screen)
@@ -1978,8 +1978,7 @@ append_element (GtkWidgetPath *path,
 }
 
 static GtkStyleContext *
-create_context_for_path (GtkWidgetPath   *path,
-                         GtkStyleContext *parent)
+create_context_for_path (GtkWidgetPath *path, GtkStyleContext *parent)
 {
 	GtkStyleContext *context;
 
