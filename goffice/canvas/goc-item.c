@@ -601,17 +601,20 @@ goc_item_get_bounds (GocItem const *item, double *x0, double *y0, double *x1, do
 void
 goc_item_bounds_changed (GocItem *item)
 {
+	GocItem *cur;
+
 	g_return_if_fail (GOC_IS_ITEM (item));
-	if (item->cached_bounds) {
-		GocItem *cur = item;
-		goc_item_invalidate (item);
-		do {
-			cur->cached_bounds = FALSE;
-			cur = GOC_ITEM (cur->parent);
-		} while (cur);
-		return;
-	}
+
 	goc_item_invalidate (item);
+
+	/*
+	 * The item's bounds are no longer valid, and neither are those of
+	 * its ancestors.  This must happen even when the item's own bounds
+	 * had not been computed: an ancestor may still be cached with a
+	 * union that includes the item's old bounds.
+	 */
+	for (cur = item; cur != NULL; cur = GOC_ITEM (cur->parent))
+		cur->cached_bounds = FALSE;
 }
 
 /**

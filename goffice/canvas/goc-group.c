@@ -239,8 +239,15 @@ goc_group_distance (GocItem *item, double x, double y, GocItem **near_item)
 	for (ui = children->len; ui-- > 0; ) {
 		GocItem *it = g_ptr_array_index (children, ui);
 		GocItem *cur_item = it;
-		if (!it->visible || it->x0 > x + th || it->x1 < x - th
-		    || it->y0 > y + th || it->y1 < y - th)
+		double bx0, by0, bx1, by1;
+
+		if (!it->visible)
+			continue;
+		/* The item's bounds may be stale (or not computed yet);
+		 * refresh them before using them for the quick reject.  */
+		goc_item_get_bounds (it, &bx0, &by0, &bx1, &by1);
+		if (bx0 > x + th || bx1 < x - th ||
+		    by0 > y + th || by1 < y - th)
 			continue;
 		dist = goc_item_distance (it, x, y, &cur_item);
 		if (dist < result) {

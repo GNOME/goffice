@@ -641,6 +641,61 @@ test_groups (void)
 		g_object_unref (g);
 	}
 
+	/* Hit testing must refresh a group whose cached bounds are stale:
+	 * replacing a child leaves the old bounds behind.  (This is the
+	 * canvas part of gnumeric's "object view does not react" bug.)  */
+	{
+		GocGroup *root = new_group (NULL);
+		GocGroup *g = goc_group_new (root);
+		GocItem *near = NULL;
+		GocItem *child;
+
+		child = goc_item_new (g, GOC_TYPE_RECTANGLE,
+				      "x", 0., "y", 0., "width", 10., "height", 10., NULL);
+		set_fill_style (child, GO_COLOR_RED);
+		check_bounds (GOC_ITEM (g), 0., 0., 10., 10.,
+			      "group bounds before replacing the child");
+
+		goc_item_destroy (child);
+		child = goc_item_new (g, GOC_TYPE_RECTANGLE,
+				      "x", 30., "y", 30., "width", 10., "height", 10., NULL);
+		set_fill_style (child, GO_COLOR_RED);
+
+		CHECK (goc_item_distance (GOC_ITEM (root), 35., 35., &near) == 0.);
+		CHECK (near == child);
+		CHECK (goc_item_distance (GOC_ITEM (root), 5., 5., &near) != 0.);
+		g_object_unref (root);
+	}
+
+	/* A geometry change to a child whose own bounds were never
+	 * computed must still invalidate its ancestors' cached bounds.
+	 * Without that, the ancestor's stale union hides the child from
+	 * hit testing (again as seen with freshly created object views).  */
+	{
+		GocGroup *root = new_group (NULL);
+		GocGroup *g = goc_group_new (root);
+		GocItem *near = NULL;
+		GocItem *child;
+
+		child = goc_item_new (g, GOC_TYPE_RECTANGLE,
+				      "x", 0., "y", 0., "width", 10., "height", 10., NULL);
+		set_fill_style (child, GO_COLOR_RED);
+		check_bounds (GOC_ITEM (g), 0., 0., 10., 10.,
+			      "group bounds with cached child");
+		CHECK (GOC_ITEM (child)->cached_bounds);
+		CHECK (GOC_ITEM (g)->cached_bounds);
+
+		/* Simulate a fresh item view: its bounds are unknown, but
+		 * the ancestor is still cached.  */
+		GOC_ITEM (child)->cached_bounds = FALSE;
+		g_object_set (child, "x", 30., "y", 30., NULL);
+		CHECK (!GOC_ITEM (g)->cached_bounds);
+
+		CHECK (goc_item_distance (GOC_ITEM (root), 35., 35., &near) == 0.);
+		CHECK (near == child);
+		g_object_unref (root);
+	}
+
 	/* A child whose distance does not set near_item must not leave
 	 * garbage in the caller's pointer.  */
 	{

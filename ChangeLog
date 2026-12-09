@@ -1,3 +1,13 @@
+2026-12-09  Morten Welinder <terra@gnome.org>
+
+	* goffice/canvas/goc-group.c (goc_group_distance): Refresh a child's
+	bounds before using them for the quick reject.
+	* goffice/canvas/goc-item.c (goc_item_bounds_changed): Invalidate the
+	cached bounds of the item's ancestors even when the item itself had
+	none.
+	* tests/test-canvas.c (test_groups): Test hit testing after replacing
+	a child, and after a child with uncomputed bounds moves.
+
 2026-09-20  Morten Welinder <terra@gnome.org>
 
 	* configure.ac: Post-release bump.
