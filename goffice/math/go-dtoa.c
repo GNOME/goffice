@@ -41,11 +41,6 @@
 #include <printf.h>
 #endif
 
-#if (defined(i386) || defined(__i386__) || defined(__i386) || defined(__x86_64__) || defined(__x86_64)) && HAVE_FPU_CONTROL_H
-#define ENSURE_FPU_STATE
-#include <fpu_control.h>
-#endif
-
 typedef GString FAKE_FILE;
 
 #ifndef GOFFICE_WITH_LONG_DOUBLE
@@ -609,11 +604,109 @@ fmt_d64 (GString *dst, _Decimal64 y, int w, int p, int fl, int t)
 }
 #endif
 
+// Rewrite the shortest representation that ryu produced, "[-]D[.DDD]E<exp>"
+// and sitting in dst from position oldlen, as a plain f-notation number by
+// moving the decimal point.  There is no rounding involved: the digits are
+// exactly the shortest digits, followed by zeros if the number is a large
+// integer.  (Asking fmt_fp for the value with a suitable precision would
+// instead print the exact binary value, which has extra digits that do not
+// belong to the shortest representation.)
+static void
+shortest_to_fnotation (GString *dst, size_t oldlen, int e, int fl)
+{
+	char *src = g_strdup (dst->str + oldlen);
+	const char *p = src;
+	char *digits;
+	int nd = 0;
+	gboolean neg = (*p == '-');
+	GString const *dec = (fl & FLAG_ASCII) ? NULL : go_locale_get_decimal ();
+
+	if (neg) p++;
+	digits = g_new (char, strlen (p) + 1);
+	for (; *p && *p != 'E'; p++) {
+		if (g_ascii_isdigit (*p))
+			digits[nd++] = *p;
+	}
+	g_assert (nd > 0);
+
+	g_string_set_size (dst, oldlen);
+	if (neg)
+		g_string_append_c (dst, '-');
+
+	if (e >= 0) {
+		// Integer part has e+1 digits, padded with zeros if needed
+		int nint = e + 1;
+		if (nd >= nint) {
+			g_string_append_len (dst, digits, nint);
+			if (nd > nint) {
+				if (dec)
+					g_string_append_len (dst, dec->str, dec->len);
+				else
+					g_string_append_c (dst, '.');
+				g_string_append_len (dst, digits + nint, nd - nint);
+			}
+		} else {
+			g_string_append_len (dst, digits, nd);
+			for (int i = nd; i < nint; i++)
+				g_string_append_c (dst, '0');
+		}
+	} else {
+		// 0.000ddd
+		g_string_append_c (dst, '0');
+		if (dec)
+			g_string_append_len (dst, dec->str, dec->len);
+		else
+			g_string_append_c (dst, '.');
+		for (int i = 0; i < -e - 1; i++)
+			g_string_append_c (dst, '0');
+		g_string_append_len (dst, digits, nd);
+	}
+
+	g_free (digits);
+	g_free (src);
+}
+
+// Beyond 2^(mantissa bits + 1) every number is an even integer and the
+// shortest digits are fewer than the digits of the exact value.  Up to the
+// limit where 'g' switches to e-notation, 10^17 for double and 10^21 for
+// long double, we print the exact integer, all digits of it.  (Numbers
+// beyond that get the shortest digits followed by zeros.)  Returns FALSE
+// if the number is not in that range, in which case dst is not touched.
+//
+// The conversion is done by printf, not by the musl code: the double
+// range fits in a 64-bit integer and long double has "%.0Lf".  There is no
+// decimal separator to worry about, as there are no decimals.
+static gboolean
+fmt_exact_integer (GString *dst, size_t oldlen, FloatValueType *d, FloatType fltyp)
+{
+	switch (fltyp) {
+	case FP_DOUBLE: {
+		double x = (double)d->ld;
+		if (fabs (x) < ldexp (1, DBL_MANT_DIG + 1))
+			return FALSE;
+		// |x| < 1e17 < 2^63, so the conversion is exact
+		g_string_set_size (dst, oldlen);
+		g_string_append_printf (dst, "%" G_GINT64_FORMAT, (gint64)x);
+		return TRUE;
+	}
+#ifdef GOFFICE_WITH_LONG_DOUBLE
+	case FP_LONG_DOUBLE:
+		if (fabsl (d->ld) < ldexpl (1, LDBL_MANT_DIG + 1))
+			return FALSE;
+		g_string_set_size (dst, oldlen);
+		g_string_append_printf (dst, "%.0Lf", d->ld);
+		return TRUE;
+#endif
+	default:
+		return FALSE;
+	}
+}
+
 static void
 fmt_shortest_unpadded (GString *dst, FloatValueType *d, int fl, int t, FloatType fltyp)
 {
 	size_t oldlen = dst->len;
-	int n, e, ndec;
+	int n, e;
 	char *epos, *dpos;
 	gboolean use_e_notation;
 	GString const *dec = go_locale_get_decimal();
@@ -690,13 +783,31 @@ fmt_shortest_unpadded (GString *dst, FloatValueType *d, int fl, int t, FloatType
 	g_string_set_size (dst, oldlen + n);
 	dpos = strchr (dst->str + oldlen, '.');
 	epos = strchr (dst->str + oldlen, 'E');
-	ndec = dpos
-		? (epos
-		   ? epos - (dpos + 1)
-		   : (int)(dst->len - (dpos + 1 - dst->str)))
-		: 0;
 	if (!epos)
 		return; // NaN etc.
+
+	e = atoi (epos + 1);
+	use_e_notation =
+		(t | 32) == 'e' ||
+		((t | 32) == 'g' && (e < -4 || e >= prec));
+
+	if (!use_e_notation) {
+		// f-notation.
+#ifdef GOFFICE_WITH_DECIMAL64
+		if (fltyp == FP_DECIMAL64) {
+			int ndec = dpos ? (int)(epos - (dpos + 1)) : 0;
+			int precision = MAX (0, ndec - e);
+			t = (t & 32) | 'F';
+			g_string_set_size (dst, oldlen);
+			fmt_d64 (dst, d->d64, 1, precision, fl, t);
+			return;
+		}
+#endif
+		if (e < prec && fmt_exact_integer (dst, oldlen, d, fltyp))
+			return;
+		shortest_to_fnotation (dst, oldlen, e, fl);
+		return;
+	}
 
 	if (dpos && !(fl & FLAG_ASCII)) {
 		int dlen = dec->len;
@@ -710,33 +821,15 @@ fmt_shortest_unpadded (GString *dst, FloatValueType *d, int fl, int t, FloatType
 		}
 	}
 
-	e = atoi (epos + 1);
-	use_e_notation =
-		(t | 32) == 'e' ||
-		((t | 32) == 'g' && (e < -4 || e >= prec));
-	if (use_e_notation) {
-		// Downcase 'E', if needed
-		if (t & 32) *epos = 'e';
-		// Use printf rules for exponents
-		if (e >= 0 && e <= 9)
-			g_string_insert (dst, epos - dst->str + 1, "+0");
-		else if (e >= 10)
-			g_string_insert_c (dst, epos - dst->str + 1, '+');
-		else if (e >= -9 && e < 0)
-			g_string_insert_c (dst, epos - dst->str + 2, '0');
-		return;
-	} else {
-		// Else f-notation.  Redo.
-		int precision = MAX (0, ndec - e);
-		t = (t & 32) | 'F';
-		g_string_set_size (dst, oldlen);
-#ifdef GOFFICE_WITH_DECIMAL64
-		if (fltyp == FP_DECIMAL64)
-			fmt_d64 (dst, d->d64, 1, precision, fl, t);
-		else
-#endif
-			fmt_fp (dst, d->ld, 1, precision, fl, t);
-	}
+	// Downcase 'E', if needed
+	if (t & 32) *epos = 'e';
+	// Use printf rules for exponents
+	if (e >= 0 && e <= 9)
+		g_string_insert (dst, epos - dst->str + 1, "+0");
+	else if (e >= 10)
+		g_string_insert_c (dst, epos - dst->str + 1, '+');
+	else if (e >= -9 && e < 0)
+		g_string_insert_c (dst, epos - dst->str + 2, '0');
 }
 
 // Insert n copies of c at position pos.
@@ -812,8 +905,12 @@ fmt_shortest (GString *dst, FloatValueType *d, int w, int fl, int t, FloatType f
  * flag '!' means to use the shortest possible representation of the
  * number that reads back as the same value.  The conversion decides the
  * notation: 'e' always uses an exponent, 'f' never does, and 'g' uses one
- * for large and small numbers.  The precision is ignored, but the width
- * and the flags '+', '-', and '0' are honoured.  The conversions 'a' and
+ * for large and small numbers.  Without an exponent, numbers of 10^17 or
+ * more (10^21 for long double) are the shortest digits followed by zeros,
+ * but smaller numbers that are too large for their digits to all be
+ * significant (2^54 or more, 2^65 for long double) are printed as the exact
+ * integer they are.  The precision is ignored, but the width and the flags
+ * '+', '-', and '0' are honoured.  The conversions 'a' and
  * 'A' are not supported with '!' and are treated as 'f' and 'F';
  * flag '=' means to clear the @dst before formatting (as opposed to
  * appending);
@@ -831,10 +928,6 @@ go_dtoa (GString *dst, const char *fmt, ...)
 	FloatValueType d;
 	FloatType fltyp;
 	gboolean debug = FALSE;
-#ifdef ENSURE_FPU_STATE
-	fpu_control_t oldstate;
-	const fpu_control_t mask = _FPU_EXTENDED | _FPU_DOUBLE | _FPU_SINGLE;
-#endif
 
 	va_start (args, fmt);
 	error = parse_fmt (fmt, args, &fltyp, &w, &p, &fl, &t, &d);
@@ -847,18 +940,6 @@ go_dtoa (GString *dst, const char *fmt, ...)
 
 	if (fl & FLAG_TRUNCATE) g_string_truncate (dst, 0);
 
-#ifdef ENSURE_FPU_STATE
-	// fmt_fp depends on "long double" behaving right.  That means that the
-	// fpu must not be in round-to-double mode.
-	// This code ought to do nothing on Linux, but Windows and FreeBSD seem
-	// to have round-to-double as default.
-	_FPU_GETCW (oldstate);
-	if ((oldstate & mask) != _FPU_EXTENDED) {
-		fpu_control_t newstate = (oldstate & ~mask) | _FPU_EXTENDED;
-		_FPU_SETCW (newstate);
-	}
-#endif
-
 	if (fl & FLAG_SHORTEST)
 		fmt_shortest (dst, &d, w, fl, t, fltyp);
 #ifdef GOFFICE_WITH_DECIMAL64
@@ -868,12 +949,6 @@ go_dtoa (GString *dst, const char *fmt, ...)
 	else {
 		fmt_fp (dst, d.ld, w, p, fl, t);
 	}
-
-#ifdef ENSURE_FPU_STATE
-	if ((oldstate & mask) != _FPU_EXTENDED) {
-		_FPU_SETCW (oldstate);
-	}
-#endif
 
 	if (debug) g_printerr ("  --> %s\n", dst->str);
 }

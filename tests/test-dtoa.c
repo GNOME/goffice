@@ -806,6 +806,598 @@ test_double_vs_printf (void)
 }
 #endif
 
+
+// ---------------------------------------------------------------------
+// f-notation of the shortest representation.
+//
+// go_dtoa used to format "!f" (and "!g" for 1e-4 <= |x| < 1e17) by taking
+// the shortest digits from ryu, counting them, and then asking the musl
+// code for the exact value with just that many decimals.  That gave the
+// same digits, with one exception: for exact powers of two the interval of
+// numbers that read back as the number is asymmetric.  The correctly
+// rounded decimal with as many digits as the shortest one can then be just
+// outside it, in which case the old result did not read back as the
+// original number at all.
+//
+// The result is now made by moving the decimal point of ryu's digits.
+// The one thing that is not done that way is integers from 2^54 (2^65 for
+// long double) up to 1e17 (1e21), where every number is even and not all
+// digits of the exact value are significant.  There we still print the
+// exact value, as was always done.  Beyond 1e17 (1e21) we print the
+// shortest digits followed by zeros.
+
+static char *
+repeat_string (const char *prefix, char c, size_t n, const char *suffix)
+{
+	GString *s = g_string_new (prefix);
+	for (size_t i = 0; i < n; i++)
+		g_string_append_c (s, c);
+	g_string_append (s, suffix);
+	return g_string_free (s, FALSE);
+}
+
+// Compare go_dtoa's result with expected, without test1d's sanity check
+// (which is not locale aware).
+static void
+test_str (const char *fmt, double d, const char *expected)
+{
+	GString *res = g_string_new (NULL);
+	go_dtoa (res, fmt, d);
+	if (!g_str_equal (res->str, expected)) {
+		g_printerr ("Failed for %a \"%s\" (got \"%s\", expected \"%s\")\n",
+			    d, fmt, res->str, expected);
+		fail++;
+	}
+	g_string_free (res, TRUE);
+}
+
+static void
+test_shortest_fnotation_exact (void)
+{
+	char *s;
+
+	test1d ("!g", 1.0, "1");
+	test1d ("!g", 15.0, "15");
+	test1d ("!g", 150.0, "150");
+	test1d ("!g", 1.5, "1.5");
+	test1d ("!g", 12.5, "12.5");
+	test1d ("!g", 123456.789, "123456.789");
+	test1d ("!g", 0.5, "0.5");
+	test1d ("!g", 0.0015, "0.0015");
+	test1d ("!g", 0.0001, "0.0001");
+	test1d ("!g", 0.00012345, "0.00012345");
+	test1d ("!g", 1e-5, "1e-05");
+	test1d ("!g", 1e15, "1000000000000000");
+	test1d ("!g", 1e16, "10000000000000000");
+	test1d ("!g", 1e17, "1e+17");
+	test1d ("!g", -1.5, "-1.5");
+	test1d ("!g", -0.0015, "-0.0015");
+	test1d ("!g", -15.0, "-15");
+	test1d ("!g", 0.0, "0");
+	test1d ("!g", -0.0, "-0");
+	test1d ("!f", 0.0, "0");
+	test1d ("!f", -0.0, "-0");
+	test1d ("!G", 1e-5, "1E-05");
+
+	// From 2^54 up to 1e17 all digits of the exact integer are printed,
+	// not just the shortest ones.
+	test1d ("!g", ldexp (1, 54), "18014398509481984");
+	test1d ("!g", ldexp (1, 55), "36028797018963968");
+	test1d ("!g", 8.219730488010134e16, "82197304880101344");
+	test1d ("!g", -4.105011644320775e16, "-41050116443207752");
+	test1d ("!g", 2.109793591122499e16, "21097935911224992");
+	test1d ("!f", 8.219730488010134e16, "82197304880101344");
+	test1d ("!f", -2.109793591122499e16, "-21097935911224992");
+	test1d ("+!g", 8.219730488010134e16, "+82197304880101344");
+	test1d ("!22g", 8.219730488010134e16, "     82197304880101344");
+	test1d ("!022g", -8.219730488010134e16, "-000082197304880101344");
+	test1d ("-!20g", 8.219730488010134e16, "82197304880101344   ");
+	// The upper end of that range: the largest double below 1e17, and
+	// 1e17 itself, which is where 'g' switches to e-notation.
+	test1d ("!g", nextafter (1e17, 0), "99999999999999984");
+	test1d ("!g", 1e17, "1e+17");
+	test1d ("!f", nextafter (1e17, 0), "99999999999999984");
+	// And the lower end: below 2^54 the shortest digits are the exact ones
+	test1d ("!g", nextafter (ldexp (1, 54), 0), "18014398509481982");
+	test1d ("!g", 9007199254740991.0, "9007199254740991");
+	test1d ("!g", 9007199254740992.0, "9007199254740992");
+	test1d ("!g", 4503599627370495.5, "4503599627370495.5");
+
+	// 'f' never uses an exponent
+	test1d ("!f", 1e-5, "0.00001");
+	test1d ("!f", -1.5e-7, "-0.00000015");
+	test1d ("!f", 1.25e-10, "0.000000000125");
+	test1d ("!f", 1e17, "100000000000000000");
+	// Beyond 1e17 it is the shortest digits followed by zeros, not the
+	// exact value (which is 12344999999999999737856)
+	test1d ("!f", 1.2345e22, "12345000000000000000000");
+	test1d ("!f", 1e22, "10000000000000000000000");
+	test1d ("!f", 1.5e22, "15000000000000000000000");
+	test1d ("!f", 1.2345e22, "12345000000000000000000");
+	test1d ("!F", 1.5, "1.5");
+
+	// Extremes: all digits are the shortest ones, followed by zeros.
+	s = repeat_string ("1", '0', 300, "");
+	test1d ("!f", 1e300, s);
+	g_free (s);
+	s = repeat_string ("17976931348623157", '0', 292, "");
+	test1d ("!f", DBL_MAX, s);
+	g_free (s);
+	s = repeat_string ("-17976931348623157", '0', 292, "");
+	test1d ("!f", -DBL_MAX, s);
+	g_free (s);
+	s = repeat_string ("0.", '0', 323, "5");
+	test1d ("!f", 4.9406564584124654e-324, s);	// Smallest denormal
+	g_free (s);
+	s = repeat_string ("0.", '0', 307, "22250738585072014");
+	test1d ("!f", DBL_MIN, s);
+	g_free (s);
+
+	// Exact powers of two: the correctly rounded 16 digit decimal does not
+	// read back as the number, but the shortest one does.
+	s = repeat_string ("0.", '0', 306, "7120236347223045");
+	test1d ("!f", ldexp (1, -1017), s);
+	g_free (s);
+	s = repeat_string ("0.", '0', 303, "7291122019556398");
+	test1d ("!f", ldexp (1, -1007), s);
+	g_free (s);
+	s = repeat_string ("-0.", '0', 288, "8209073602596753");
+	test1d ("!f", -ldexp (1, -957), s);
+	g_free (s);
+
+	// Flags still work on top of that
+	test1d ("+!f", 1e22, "+10000000000000000000000");
+	test1d ("!25f", 1e22, "  10000000000000000000000");
+	test1d ("!012f", -1.5e-5, "-0000.000015");
+	test1d ("-!8f", 0.0015, "0.0015  ");
+	test1d ("+!g", 0.0015, "+0.0015");
+	test1d ("+!g", -0.0, "-0");
+
+#ifdef GOFFICE_WITH_LONG_DOUBLE
+	test1ld ("!Lg", 1.5L, "1.5");
+	test1ld ("!Lg", 0.0015L, "0.0015");
+	test1ld ("!Lg", 1e-5L, "1e-05");
+	test1ld ("!Lg", 1e20L, "100000000000000000000");
+	test1ld ("!Lg", 1e21L, "1e+21");
+	test1ld ("!Lf", 1e-5L, "0.00001");
+	test1ld ("!Lf", -1.5e-7L, "-0.00000015");
+	test1ld ("!Lf", 0.0L, "0");
+	test1ld ("!Lf", -0.0L, "-0");
+	test1ld ("!Lf", 12345678901234567890.0L, "12345678901234567890");
+	if (long_double_is_real () && LDBL_MANT_DIG == 64) {
+		// From 2^65 up to 1e21 all digits of the exact integer are printed.
+		test1ld ("!Lg", ldexpl (1, 64), "18446744073709551616");
+		test1ld ("!Lg", ldexpl (1, 65), "36893488147419103232");
+		test1ld ("!Lg", ldexpl (1, 66), "73786976294838206464");
+		test1ld ("!Lf", -0x1.fedcba9876543p+68L, "-588984041891241852928");
+		test1ld ("+!Lg", 0x1.fedcba9876543p+68L, "+588984041891241852928");
+		test1ld ("!Lg", nextafterl (1e21L, 0), "999999999999999999936");
+		test1ld ("!Lg", 1e21L, "1e+21");
+		test1ld ("!Lf", 1e21L, "1000000000000000000000");
+		// Beyond that: shortest digits and zeros
+		test1ld ("!Lf", 1e22L, "10000000000000000000000");
+	}
+	if (long_double_is_real ()) {
+		s = repeat_string ("1", '0', 4000, "");
+		test1ld ("!Lf", 1e4000L, s);
+		g_free (s);
+	}
+#endif
+}
+
+// The decimal separator comes from the locale unless ',' is given.
+static void
+test_shortest_fnotation_locale (void)
+{
+	static const struct {
+		const char *name;
+		const char *dec;
+	} locs[] = {
+		{ "de_DE.UTF-8", "," },
+		{ "de_DE.utf8", "," },
+		{ "ps_AF.UTF-8", "\xd9\xab" },	// Two-byte U+066B
+		{ "ps_AF.utf8", "\xd9\xab" },
+	};
+	gboolean done_single = FALSE, done_multi = FALSE;
+
+	for (unsigned i = 0; i < G_N_ELEMENTS (locs); i++) {
+		const char *dec = locs[i].dec;
+		gboolean multi = (strlen (dec) > 1);
+		char *s;
+
+		if (multi ? done_multi : done_single)
+			continue;
+		if (!go_setlocale (LC_ALL, locs[i].name))
+			continue;
+		if (!g_str_equal (go_locale_get_decimal ()->str, dec)) {
+			go_setlocale (LC_ALL, "C");
+			continue;
+		}
+		if (multi) done_multi = TRUE; else done_single = TRUE;
+
+		s = g_strconcat ("1", dec, "5", NULL);
+		test_str ("!g", 1.5, s);
+		test_str ("!f", 1.5, s);
+		g_free (s);
+		s = g_strconcat ("-0", dec, "0015", NULL);
+		test_str ("!g", -0.0015, s);
+		g_free (s);
+		s = g_strconcat ("0", dec, "00001", NULL);
+		test_str ("!f", 1e-5, s);
+		g_free (s);
+		s = g_strconcat ("123456", dec, "789", NULL);
+		test_str ("!g", 123456.789, s);
+		g_free (s);
+		s = g_strconcat ("+0", dec, "0015", NULL);
+		test_str ("+!g", 0.0015, s);
+		g_free (s);
+		// No decimal separator when there are no decimals
+		test_str ("!g", 15.0, "15");
+		test_str ("!f", 1e22, "10000000000000000000000");
+		test_str ("!g", 0.0, "0");
+		// e-notation uses the locale's separator too
+		s = g_strconcat ("1", dec, "5e+30", NULL);
+		test_str ("!g", 1.5e30, s);
+		g_free (s);
+		// Width counts characters, not bytes
+		s = g_strconcat ("  1", dec, "5", NULL);
+		test_str ("!5g", 1.5, s);
+		g_free (s);
+		s = g_strconcat ("001", dec, "5", NULL);
+		test_str ("!05g", 1.5, s);
+		g_free (s);
+		// ',' always means ASCII
+		test_str (",!g", 1.5, "1.5");
+		test_str (",!f", 1.5e-5, "0.000015");
+		test_str (",!g", 1.5e30, "1.5e+30");
+
+		go_setlocale (LC_ALL, "C");
+	}
+
+	if (!done_single && !done_multi)
+		g_printerr ("No test locale with a special decimal separator is "
+			    "installed; skipping locale tests\n");
+}
+
+// Significant digits of a plain decimal number "[-]ddd[.ddd]" with trailing
+// zeros removed, and the decimal exponent of the first of them.  Zero gives
+// "0" and 0.
+static char *
+plain_digits (const char *s, int *pexp)
+{
+	GString *dig = g_string_new (NULL);
+	int nint = 0, idx = 0, first = -1;
+	gboolean after_point = FALSE;
+
+	if (*s == '-') s++;
+	for (; *s; s++) {
+		if (*s == '.') {
+			after_point = TRUE;
+			continue;
+		}
+		g_assert (g_ascii_isdigit (*s));
+		if (!after_point) nint++;
+		if (first < 0 && *s != '0')
+			first = idx;
+		if (first >= 0)
+			g_string_append_c (dig, *s);
+		idx++;
+	}
+	if (first < 0) {
+		g_string_assign (dig, "0");
+		*pexp = 0;
+	} else {
+		while (dig->len > 1 && dig->str[dig->len - 1] == '0')
+			g_string_truncate (dig, dig->len - 1);
+		*pexp = nint - 1 - first;
+	}
+	return g_string_free (dig, FALSE);
+}
+
+// The same for "[-]d[.ddd]e[+-]xx"
+static char *
+sci_digits (const char *s, int *pexp)
+{
+	GString *dig = g_string_new (NULL);
+	const char *epos = strpbrk (s, "eE");
+
+	g_assert (epos);
+	if (*s == '-') s++;
+	for (; s < epos; s++)
+		if (*s != '.')
+			g_string_append_c (dig, *s);
+	while (dig->len > 1 && dig->str[dig->len - 1] == '0')
+		g_string_truncate (dig, dig->len - 1);
+	*pexp = atoi (epos + 1);
+	return g_string_free (dig, FALSE);
+}
+
+// Check a "!f" result against the "!e" one for the same number.
+static void
+check_fnotation_vs_enotation (const char *fres, const char *eres,
+			      const char *what)
+{
+	char *fdig, *edig;
+	int fexp, eexp;
+	const char *p = fres;
+	gboolean ok = TRUE;
+
+	if (*p == '-') p++;
+	if (!*p) ok = FALSE;
+	// Leading zeros only as in "0" and "0.xxx"
+	if (ok && p[0] == '0' && p[1] && p[1] != '.') ok = FALSE;
+	// No trailing point, no trailing zeros after a point
+	if (ok && strchr (p, '.')) {
+		size_t l = strlen (p);
+		if (p[l - 1] == '.' || p[l - 1] == '0') ok = FALSE;
+	}
+	if (ok && (strchr (fres, 'e') || strchr (fres, 'E')))
+		ok = FALSE;
+	if (ok && (*fres == '-') != (*eres == '-'))
+		ok = FALSE;
+
+	fdig = plain_digits (fres, &fexp);
+	edig = sci_digits (eres, &eexp);
+	if (ok && !g_str_equal (fdig, edig))
+		ok = FALSE;
+	if (ok && !g_str_equal (fdig, "0") && fexp != eexp)
+		ok = FALSE;
+	if (!ok) {
+		g_printerr ("Inconsistent %s: f-notation \"%s\" vs e-notation \"%s\"\n",
+			    what, fres, eres);
+		fail++;
+	}
+	g_free (fdig);
+	g_free (edig);
+}
+
+static void
+test_shortest_fnotation_one (double d)
+{
+	GString *f = g_string_new (NULL);
+	GString *e = g_string_new (NULL);
+	GString *g = g_string_new (NULL);
+	char what[64];
+
+	if (!isfinite (d) || d == 0)
+		goto done;
+
+	go_dtoa (f, ",!f", d);
+	go_dtoa (e, ",!e", d);
+	go_dtoa (g, ",!g", d);
+	g_snprintf (what, sizeof what, "%a", d);
+
+	if (go_strtod (f->str, NULL) != d) {
+		g_printerr ("Round-trip failure for !f of %s (got \"%s\")\n",
+			    what, f->str);
+		fail++;
+	}
+	{
+		int exp;
+		char *dig = sci_digits (e->str, &exp);
+		g_free (dig);
+		if (fabs (d) >= ldexp (1, DBL_MANT_DIG + 1) && exp < 17) {
+			// All digits of the exact integer, as printf has them.
+			char *exact = g_strdup_printf ("%.0f", d);
+			if (!g_str_equal (f->str, exact)) {
+				g_printerr ("!f of %s should be the exact integer "
+					    "\"%s\" (got \"%s\")\n",
+					    what, exact, f->str);
+				fail++;
+			}
+			g_free (exact);
+		} else {
+			check_fnotation_vs_enotation (f->str, e->str, what);
+		}
+	}
+
+	// 'g' is either the e-notation or the f-notation.
+	if (!g_str_equal (g->str, f->str)) {
+		int exp;
+		char *dig = sci_digits (e->str, &exp);
+		g_free (dig);
+		if (exp >= -4 && exp < 17) {
+			g_printerr ("!g and !f differ for %s: \"%s\" vs \"%s\"\n",
+				    what, g->str, f->str);
+			fail++;
+		}
+	}
+
+	// Oracle: the old way of doing this, via the musl code.
+	if (fabs (d) < 1e17) {
+		int exp;
+		char *dig = sci_digits (e->str, &exp);
+		int ndec = strlen (dig) - 1;
+		GString *old = g_string_new (NULL);
+		go_dtoa (old, ",.*f", MAX (0, ndec - exp), d);
+		if (!g_str_equal (old->str, f->str) &&
+		    !(fabs (frexp (d, &exp)) == 0.5 &&
+		      go_strtod (old->str, NULL) != d)) {
+			// A difference is only acceptable for a power of two
+			// for which the old rendering was not even valid.
+			g_printerr ("!f differs from the %%.*f rendering for %s: "
+				    "\"%s\" vs \"%s\"\n",
+				    what, f->str, old->str);
+			fail++;
+		}
+		g_string_free (old, TRUE);
+		g_free (dig);
+	}
+
+done:
+	g_string_free (f, TRUE);
+	g_string_free (e, TRUE);
+	g_string_free (g, TRUE);
+}
+
+#ifdef GOFFICE_WITH_LONG_DOUBLE
+static void
+test_shortest_fnotation_one_ld (long double d)
+{
+	GString *f = g_string_new (NULL);
+	GString *e = g_string_new (NULL);
+	char what[64];
+
+	if (!isfinite (d) || d == 0)
+		goto done;
+
+	go_dtoa (f, ",!Lf", d);
+	go_dtoa (e, ",!Le", d);
+	g_snprintf (what, sizeof what, "%La", d);
+
+	{
+		int exp;
+		char *dig = sci_digits (e->str, &exp);
+		g_free (dig);
+		if (fabsl (d) >= ldexpl (1, LDBL_MANT_DIG + 1) && exp < 21) {
+			char *exact = g_strdup_printf ("%.0Lf", d);
+			if (!g_str_equal (f->str, exact)) {
+				g_printerr ("!Lf of %s should be the exact integer "
+					    "\"%s\" (got \"%s\")\n",
+					    what, exact, f->str);
+				fail++;
+			}
+			g_free (exact);
+		} else {
+			check_fnotation_vs_enotation (f->str, e->str, what);
+		}
+	}
+
+	// Oracle, as above.
+	if (fabsl (d) < 1e21L) {
+		int exp;
+		char *dig = sci_digits (e->str, &exp);
+		int ndec = strlen (dig) - 1;
+		GString *old = g_string_new (NULL);
+		go_dtoa (old, ",.*Lf", MAX (0, ndec - exp), d);
+		if (!g_str_equal (old->str, f->str) &&
+		    !(fabsl (frexpl (d, &exp)) == 0.5L &&
+		      go_strtold (old->str, NULL) != d)) {
+			g_printerr ("!Lf differs from the %%.*Lf rendering for %s: "
+				    "\"%s\" vs \"%s\"\n",
+				    what, f->str, old->str);
+			fail++;
+		}
+		g_string_free (old, TRUE);
+		g_free (dig);
+	}
+
+done:
+	g_string_free (f, TRUE);
+	g_string_free (e, TRUE);
+}
+#endif
+
+static void
+test_shortest_fnotation_random (void)
+{
+	GRand *grand = g_rand_new_with_seed (20260209);
+
+	// Powers of two and neighbours over the whole range of exponents
+	for (int p = -1074; p <= 1023; p++) {
+		double p2 = ldexp (1, p);
+		test_shortest_fnotation_one (p2);
+		test_shortest_fnotation_one (nextafter (p2, go_pinf));
+		test_shortest_fnotation_one (nextafter (p2, go_ninf));
+		test_shortest_fnotation_one (-p2);
+	}
+
+	// Powers of ten
+	for (int p = -323; p <= 308; p++) {
+		double p10 = go_pow10 (p);
+		test_shortest_fnotation_one (p10);
+		test_shortest_fnotation_one (nextafter (p10, go_pinf));
+		test_shortest_fnotation_one (nextafter (p10, go_ninf));
+	}
+
+	// Anything at all
+	for (int i = 0; i < 200000; i++) {
+		guint64 bits = ((guint64)g_rand_int (grand) << 32) | g_rand_int (grand);
+		double d;
+		memcpy (&d, &bits, sizeof d);
+		test_shortest_fnotation_one (d);
+	}
+
+	// The range where the f-notation is used for 'g', with many digits
+	for (int i = 0; i < 200000; i++) {
+		double d = g_rand_double_range (grand, 1e-4, 1e17);
+		test_shortest_fnotation_one (d);
+	}
+	for (int i = 0; i < 100000; i++) {
+		double d = g_rand_double_range (grand, 0.5, 1.0) *
+			go_pow10 (g_rand_int_range (grand, -4, 18));
+		test_shortest_fnotation_one (d);
+	}
+
+	// Around 2^54 to 1e17, where "exact" and "shortest" part ways, and
+	// the edges of that range
+	for (int i = 0; i < 100000; i++) {
+		double d = ldexp (g_rand_double_range (grand, 1, 2),
+				  g_rand_int_range (grand, 50, 58));
+		test_shortest_fnotation_one (d);
+		test_shortest_fnotation_one (-d);
+	}
+	for (int i = 0; i < 20000; i++) {
+		double d = g_rand_double_range (grand, 1e16, 1.0000001e17);
+		test_shortest_fnotation_one (d);
+	}
+	{
+		double edges[] = { ldexp (1, 53), ldexp (1, 54), 1e16, 1e17 };
+		for (unsigned i = 0; i < G_N_ELEMENTS (edges); i++) {
+			double x = edges[i], y = edges[i];
+			for (int k = 0; k < 20; k++) {
+				x = nextafter (x, go_pinf);
+				y = nextafter (y, go_ninf);
+				test_shortest_fnotation_one (x);
+				test_shortest_fnotation_one (y);
+			}
+		}
+	}
+
+#ifdef GOFFICE_WITH_LONG_DOUBLE
+	if (long_double_is_real ()) {
+		for (int p = -16445; p <= 16383; p += 7) {
+			long double p2 = ldexpl (1, p);
+			test_shortest_fnotation_one_ld (p2);
+			test_shortest_fnotation_one_ld (-p2);
+		}
+		for (int i = 0; i < 50000; i++) {
+			guint64 m = ((guint64)g_rand_int (grand) << 32) | g_rand_int (grand);
+			long double d = ldexpl ((long double)(m | (1ULL << 63)),
+						g_rand_int_range (grand, -80, 20));
+			test_shortest_fnotation_one_ld (d);
+		}
+		for (int i = 0; i < 20000; i++) {
+			long double d = g_rand_double_range (grand, 0.5, 1.0) *
+				go_pow10 (g_rand_int_range (grand, -4, 22));
+			test_shortest_fnotation_one_ld (d);
+		}
+		// Around 2^65 to 1e21, and the edges of that range
+		for (int i = 0; i < 50000; i++) {
+			guint64 m = ((guint64)g_rand_int (grand) << 32) | g_rand_int (grand);
+			long double d = ldexpl ((long double)(m | (1ULL << 63)),
+						g_rand_int_range (grand, -2, 8));
+			test_shortest_fnotation_one_ld (d);
+			test_shortest_fnotation_one_ld (-d);
+		}
+		{
+			long double edges[] = { ldexpl (1, 64), ldexpl (1, 65), 1e20L, 1e21L };
+			for (unsigned i = 0; i < G_N_ELEMENTS (edges); i++) {
+				long double x = edges[i], y = edges[i];
+				for (int k = 0; k < 20; k++) {
+					x = nextafterl (x, go_pinf);
+					y = nextafterl (y, go_ninf);
+					test_shortest_fnotation_one_ld (x);
+					test_shortest_fnotation_one_ld (y);
+				}
+			}
+		}
+	}
+#endif
+
+	g_rand_free (grand);
+}
+
 int
 main (void)
 {
@@ -828,6 +1420,9 @@ main (void)
 	test_shortest_flags ();
 	test_star ();
 	test_bad_formats ();
+	test_shortest_fnotation_exact ();
+	test_shortest_fnotation_locale ();
+	test_shortest_fnotation_random ();
 
 	for (int p = -1; p >= -1021; p--) {
 		double p2 = ldexp(1, p);
