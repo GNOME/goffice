@@ -66,7 +66,7 @@ go_marker_palette_render_func (cairo_t *cr,
  *
  * Creates a new marker selector.
  *
- * Returns: a new #GtkWidget.
+ * Returns: (transfer floating): a new #GtkWidget.
  **/
 GtkWidget *
 go_marker_selector_new (GOMarkerShape initial_shape,

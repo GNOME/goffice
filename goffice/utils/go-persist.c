@@ -49,12 +49,27 @@ go_persist_get_type (void)
 	return go_persist_type;
 }
 
+/**
+ * go_persist_sax_save:
+ * @gp: a #GOPersist
+ * @output: the XML output
+ *
+ * Writes @gp to @output.
+ **/
 void
 go_persist_sax_save (GOPersist const *gp, GsfXMLOut *output)
 {
 	g_return_if_fail (GO_IS_PERSIST (gp));
 	GO_PERSIST_GET_CLASS (gp)->sax_save (gp, output);
 }
+/**
+ * go_persist_prep_sax:
+ * @gp: a #GOPersist
+ * @xin: the XML input
+ * @attrs: the XML attributes
+ *
+ * Prepares @gp for reading from @xin.
+ **/
 void
 go_persist_prep_sax (GOPersist *gp, GsfXMLIn *xin, xmlChar const **attrs)
 {

@@ -393,8 +393,8 @@ GSF_CLASS (GocGroup, goc_group,
  * goc_group_new:
  * @parent: #GocGroup
  *
- * Creates a new #GocGroup as a child of @parent.  The group is owned by
- * @parent; use goc_item_destroy() to destroy it.
+ * Creates a new #GocGroup as a child of @parent.  Use goc_item_destroy()
+ * to destroy it.
  *
  * Returns: (transfer none): the newly created #GocGroup.
  **/
@@ -467,10 +467,10 @@ _goc_group_fake_xchildren (GocGroup *group)
 /**
  * goc_group_add_child:
  * @parent: #GocGroup
- * @item: #GocItem
+ * @item: (transfer full): #GocItem
  *
  * Adds @item as a new child of @parent, removing it from its previous
- * parent first.  @parent owns the item.
+ * parent first.
  **/
 void
 goc_group_add_child (GocGroup *parent, GocItem *item)

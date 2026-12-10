@@ -308,7 +308,7 @@ go_line_dash_get_sequence (GOLineDashType type, double scale)
 
 /**
  * go_line_dash_sequence_free:
- * @sequence: a #GOLineDashSequence
+ * @sequence: (transfer full) (nullable): a #GOLineDashSequence
  *
  * Frees the dash sequence struct.
  **/

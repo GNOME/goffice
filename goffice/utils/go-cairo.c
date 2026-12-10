@@ -45,6 +45,12 @@ go_cairo_emit_svg_path (cairo_t *cr, char const *path)
 	go_path_free (go_path);
 }
 
+/**
+ * go_cairo_surface_is_vector:
+ * @surface: a cairo surface
+ *
+ * Returns: %TRUE if @surface is a vector surface.
+ **/
 gboolean
 go_cairo_surface_is_vector (cairo_surface_t const *surface)
 {

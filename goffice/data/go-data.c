@@ -216,9 +216,8 @@ go_data_eq (GOData const *a, GOData const *b)
  * go_data_preferred_fmt:
  * @data: #GOData
  *
- * Caller is responsible for unrefing the result.
- *
- * Returns: the fmt preferred by the data
+ * Returns: (transfer full) (nullable): the fmt preferred by the data, or
+ * %NULL if there is none
  **/
 GOFormat const *
 go_data_preferred_fmt (GOData const *dat)
@@ -234,7 +233,8 @@ go_data_preferred_fmt (GOData const *dat)
  * go_data_date_conv:
  * @data: #GOData
  *
- * Returns: the date conventions used by the data, or %NULL if not determined.
+ * Returns: (nullable): the date conventions used by the data, or %NULL if
+ * not determined.
  **/
 GODateConventions const *
 go_data_date_conv (GOData const *dat)
@@ -255,8 +255,8 @@ go_data_date_conv (GOData const *dat)
  * NOTE: This is the _source_ not the content.  (I.e., this refers to the
  * expression, not its current value.)
  *
- * Returns: a string representation of the data source that the caller is
- * 	responsible for freeing
+ * Returns: (transfer full) (nullable): a string representation of the data
+ * source
  **/
 char *
 go_data_serialize (GOData const *dat, gpointer user)
@@ -553,7 +553,7 @@ go_data_get_matrix_size (GOData *data, unsigned int *n_rows, unsigned int *n_col
  * go_data_get_values:
  * @data: #GOData
  *
- * Returns: (array): the data values.
+ * Returns: (array) (transfer none): the data values.
  **/
 double *
 go_data_get_values (GOData *data)
@@ -1025,7 +1025,7 @@ go_data_vector_get_len (GODataVector *vec)
  * go_data_vector_get_values:
  * @vec: #GODataVector
  *
- * Returns: (array): the data values.
+ * Returns: (array) (transfer none): the data values.
  **/
 double *
 go_data_vector_get_values (GODataVector *vec)
@@ -1347,7 +1347,7 @@ go_data_matrix_get_columns (GODataMatrix *mat)
  * go_data_matrix_get_values:
  * @mat: #GODataMatrix
  *
- * Returns: (array): the data values.
+ * Returns: (array) (transfer none): the data values.
  **/
 double *
 go_data_matrix_get_values (GODataMatrix *mat)

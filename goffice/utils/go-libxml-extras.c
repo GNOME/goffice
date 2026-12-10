@@ -45,7 +45,7 @@
  * Note: this reads the entire file into memory and should therefore
  * not be used for user-supplied files.
  *
- * Returns: (transfer full) (nullable): A libxml2 xmlDocPtr or %NULL.
+ * Returns: (transfer full) (nullable): A libxml2 xmlDocPtr.
  **/
 xmlDocPtr
 go_xml_parse_file (char const *filename)

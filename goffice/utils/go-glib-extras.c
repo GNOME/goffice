@@ -90,7 +90,6 @@ go_ptr_array_insert (GPtrArray *array, gpointer value, int index)
  * @...: (transfer none): %NULL terminated list of additional items
  *
  * Creates a GList from NULL-terminated list of arguments.
- * As the arguments are just copied to the list, the caller owns them.
  *
  * Returns: (element-type void) (transfer container): created list.
  **/
@@ -111,11 +110,13 @@ go_slist_create (gconstpointer item1, ...)
 }
 
 /**
- * go_slist_map:
+ * go_slist_map: (skip)
  * @list: (element-type void): list of some items
  * @map_func: (scope call): mapping function
  *
- * The ownership of the list elements depends on map_func.
+ * The ownership of the list elements depends on @map_func, which cannot be
+ * expressed to language bindings, hence the (skip).
+ *
  * Returns: (element-type void) (transfer container): the mapped list
  *
  * Note: consider using g_slist_copy_deep instead.
@@ -983,7 +984,7 @@ go_destroy_password (char *passwd)
  * Like g_memdup or g_memdup2.  This function is meant to ease transition
  * to g_memdup2 without having to require very new glib.
  *
- * Returns: (transfer full) (nullable): a copy of @mem, or %NULL
+ * Returns: (transfer full) (nullable): a copy of @mem
  **/
 gpointer
 go_memdup (gconstpointer mem, gsize byte_size)
@@ -1005,7 +1006,7 @@ go_memdup (gconstpointer mem, gsize byte_size)
  * Like go_memdup (@mem, @n_blocks * @block_size), but with overflow check.
  * Like a potential future g_memdup_n.
  *
- * Returns: (transfer full) (nullable): a copy of the memory, or %NULL
+ * Returns: (transfer full) (nullable): a copy of the memory
  **/
 gpointer
 go_memdup_n (gconstpointer mem, gsize n_blocks, gsize block_size)

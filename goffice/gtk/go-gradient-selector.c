@@ -178,6 +178,14 @@ go_gradient_selector_new (GOGradientDirection initial_direction,
 	return go_selector_new_gradient (initial_direction, default_direction);
 }
 
+/**
+ * go_gradient_selector_set_colors:
+ * @selector: a gradient #GOSelector
+ * @start: color at the start of the gradient
+ * @stop: color at the end of the gradient
+ *
+ * Sets the gradient colors of @selector.
+ **/
 void
 go_gradient_selector_set_colors (GOSelector *selector,
 				 GOColor start_color,

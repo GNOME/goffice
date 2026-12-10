@@ -197,6 +197,11 @@ GSF_CLASS_FULL (GOFontSelDialog, go_font_sel_dialog,
 ;
 #endif
 
+/**
+ * go_font_sel_dialog_new:
+ *
+ * Returns: (transfer floating): a new font selection dialog.
+ **/
 GtkWidget *
 go_font_sel_dialog_new (void)
 {

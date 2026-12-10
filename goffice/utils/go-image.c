@@ -571,8 +571,8 @@ go_image_get_thumbnail (GOImage *image)
  * go_image_get_pixbuf:
  * @image: #GOImage
  *
- * Builds a pixbuf from the image if not already done and returns it, adding
- * a reference.
+ * Builds a pixbuf from the image if not already done and returns it.
+ *
  * Returns: (transfer full): the pixbuf for @image
  **/
 GdkPixbuf *
@@ -590,9 +590,10 @@ go_image_get_pixbuf (GOImage *image)
  * @width: the new pixbuf width
  * @height: the new pixbuf height
  *
- * Builds a scaled pixbuf from the image and returns it. The caller needs to
- * unref it. The pixbuf is scaled so that its width and height are not larger
- * than, respectively, @width and @height, and preserving the aspect ratio.
+ * Builds a scaled pixbuf from the image and returns it. The pixbuf is
+ * scaled so that its width and height are not larger than, respectively,
+ * @width and @height, and preserving the aspect ratio.
+ *
  * Returns: (transfer full): the scaled pixbuf for @image
  **/
 GdkPixbuf *

@@ -1789,7 +1789,7 @@ GSF_CLASS (GOFormatSel, go_format_sel,
  * widgets for editing properties of formats using pango markup
  * (e.g. scientific format with superscripted exponent).
  *
- * returns: a format selector widget.
+ * Returns: (transfer floating): a format selector widget.
  **/
 
 GtkWidget *
@@ -1813,7 +1813,7 @@ go_format_sel_new_full (gboolean use_markup)
  * by default, and formats using pango markup disabled. See
  * @go_format_sel_new_full.
  *
- * returns: a format selector widget.
+ * Returns: (transfer floating): a format selector widget.
  **/
 
 GtkWidget *

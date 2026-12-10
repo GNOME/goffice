@@ -3803,8 +3803,7 @@ gog_axis_set_extents (GogAxis *axis, double start, double stop)
 /**
  * gog_axis_get_ticks:
  * @axis: #GogAxis
- * @ticks: (out) (array) (transfer none): an array of #GogAxisTick, owned
- * by @axis
+ * @ticks: (out) (array) (transfer none): an array of #GogAxisTick
  *
  * An accessor to @axis->ticks.
  *
@@ -3823,7 +3822,7 @@ gog_axis_get_ticks (GogAxis *axis, GogAxisTick **ticks)
 /**
  * gog_axis_get_labels:
  * @axis: a #GogAxis
- * @plot_that_labeled_axis: (out) (optional) (nullable): a #GogPlot
+ * @plot_that_labeled_axis: (out) (optional) (nullable) (transfer none): a #GogPlot
  *
  * Returns: (transfer none) (nullable): the #GOData used as a label for this
  * axis, along with the plot that it was associated with

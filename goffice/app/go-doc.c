@@ -425,7 +425,7 @@ go_doc_get_meta_data (GODoc const *doc)
 /**
  * go_doc_set_meta_data:
  * @doc: #GODoc
- * @data: #GsfDocMetaData
+ * @data: (transfer none): #GsfDocMetaData
  *
  * Adds a ref to @data.
  **/
@@ -619,8 +619,8 @@ go_doc_get_image (GODoc *doc, char const *id)
  * the returned image might be different from @id, even if given.
  *
  * Returns: (transfer none) (nullable): either @image, in which case the
- * document adds a reference on it, or an identical image for which the
- * caller does not own a reference.
+ * document adds a reference on it, or the identical image already registered
+ * with the document.
  **/
 GOImage *
 go_doc_add_image (GODoc *doc, char const *id, GOImage *image)
@@ -909,10 +909,8 @@ go_doc_end_read	(GODoc *doc)
  * @type: the type of the #GOImage to create if needed.
  *
  * Searches for a #GOImage with name @id in the document image buffer and
- * creates one if needed. The caller does not own a reference on the returned
- * #GOImage.
- * This function must be called after a call to go_doc_init_read(), otherwise
- * it will emit a critical and return %NULL.
+ * creates one if needed.  This function must be called after a call to
+ * go_doc_init_read(), otherwise it will emit a critical and return %NULL.
  *
  * Returns: (transfer none) (nullable): the found or created #GOImage,
  * or %NULL on error.

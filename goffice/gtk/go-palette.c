@@ -310,7 +310,7 @@ cb_custom_activate (G_GNUC_UNUSED GtkWidget *item, GOPalette *palette)
  * @data: user data for use by swatch render function
  * @destroy: (scope async): a function to destroy user data on widget finalization
  *
- * Returns: a new #GOPalette object.
+ * Returns: (transfer floating): a new #GOPalette object.
  **/
 GtkWidget *
 go_palette_new (int n_swatches,

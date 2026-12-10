@@ -1205,7 +1205,7 @@ go_style_new (void)
  * go_style_dup:
  * @style: a source #GOStyle
  *
- * Duplicates @src.
+ * Duplicates @style.
  *
  * Returns: (transfer full): a new #GOStyle.
  **/

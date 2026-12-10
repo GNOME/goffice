@@ -815,6 +815,15 @@ cb_tearable_parent_changed (GtkWidget *tearable_menu, GtkWidget *old_parent, GOC
 	}
 }
 
+/**
+ * go_combo_box_construct:
+ * @combo: a #GOComboBox
+ * @display_widget: widget to display in the combo box
+ * @popdown_container: container holding the popdown widgets
+ * @popdown_focus: (nullable): widget to focus in the popdown; currently unused
+ *
+ * Sets up @combo with @display_widget and @popdown_container.
+ **/
 void
 go_combo_box_construct (GOComboBox *combo,
 			GtkWidget *display_widget,
@@ -891,6 +900,12 @@ go_combo_box_set_title (GOComboBox *combo, char const *title)
 		(klass->set_title) (combo, combo->priv->title);
 }
 
+/**
+ * go_combo_box_get_title:
+ * @combo: a #GOComboBox
+ *
+ * Returns: (nullable): the title of @combo.
+ **/
 char const *
 go_combo_box_get_title (GOComboBox *combo)
 {
@@ -917,6 +932,13 @@ go_combo_box_set_tearable (GOComboBox *combo, gboolean tearable)
 	}
 }
 
+/**
+ * go_combo_box_set_relief:
+ * @combo: a #GOComboBox
+ * @relief: the new #GtkReliefStyle
+ *
+ * Sets the relief of the arrow button and of the display widget of @combo.
+ **/
 void
 go_combo_box_set_relief (GOComboBox *combo, GtkReliefStyle relief)
 {
@@ -927,6 +949,15 @@ go_combo_box_set_relief (GOComboBox *combo, GtkReliefStyle relief)
 		gtk_button_set_relief (GTK_BUTTON (combo->priv->display_widget), relief);
 }
 
+/**
+ * go_combo_box_set_tooltip:
+ * @combo: a #GOComboBox
+ * @tips: (nullable): a #GtkTooltips; currently unused
+ * @text: (nullable): the tooltip text
+ * @priv_text: (nullable): private tooltip text; currently unused
+ *
+ * Sets the tooltip text on the display widget and arrow button of @combo.
+ **/
 void
 go_combo_box_set_tooltip (GOComboBox *c, G_GNUC_UNUSED void *tips,
 			  char const *text,

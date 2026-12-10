@@ -143,9 +143,8 @@ go_string_new_len (char const *str, guint32 len)
  * @str: (transfer full) (nullable): string
  * @len: guint32
  *
- * Create a #GOString from @str with a length on @len bytes.  This function
- * takes ownership of @str which must be allocated to be at least @len + 1
- * bytes.
+ * Create a #GOString from @str with a length of @len bytes.  @str must be
+ * allocated to be at least @len + 1 bytes.
  *
  * Returns: (transfer full) (nullable): a #GOString containing @str
  **/

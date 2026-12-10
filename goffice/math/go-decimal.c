@@ -1133,7 +1133,7 @@ caseprefix (const unsigned char *us, const char *p)
 /**
  * strtoDd:
  * @s: string to parse
- * @end: (out) (optional): location to receive the end of the parsed text
+ * @end: (out) (transfer none) (optional): location to receive the end of the parsed text
  *
  * Converts a string to Decimal64.
  *

@@ -1198,7 +1198,6 @@ map_area_series_solid_palette (GOStyle *style, unsigned ind, GogTheme const *the
  * @is_default: whether the theme is the default theme
  *
  * Keep a pointer to @theme in graph theme registry.
- * This function does not add a reference to @theme.
  **/
 static void
 gog_theme_registry_add (GogTheme *theme, gboolean is_default)
@@ -1950,8 +1949,8 @@ create_toggled_cb (GtkListStore *list, char const *path)
 
 /**
  * gog_theme_edit:
- * @theme: the #GogTheme to edit or %NULL to create a new one.
- * @cc: a #GOCmdContext or %NULL.
+ * @theme: (nullable): the #GogTheme to edit, or %NULL to create a new one.
+ * @cc: (nullable): a #GOCmdContext.
  *
  * Displays a dialog box to edit the theme. This can be done only for
  * locally installed themes that are writeable.

@@ -162,6 +162,12 @@ GSF_CLASS (GOComboPixmaps, go_combo_pixmaps,
 	   go_combo_pixmaps_class_init, go_combo_pixmaps_init,
 	   GO_TYPE_COMBO_BOX)
 
+/**
+ * go_combo_pixmaps_new:
+ * @ncols: number of columns
+ *
+ * Returns: (transfer floating): a new #GOComboPixmaps.
+ **/
 GOComboPixmaps *
 go_combo_pixmaps_new (int ncols)
 {
@@ -273,6 +279,13 @@ go_combo_pixmaps_add_element (GOComboPixmaps *combo,
 			 col, row + 1, 1, 1);
 }
 
+/**
+ * go_combo_pixmaps_select_index:
+ * @combo: a #GOComboPixmaps
+ * @index: index of the element to select
+ *
+ * Returns: %TRUE.
+ **/
 gboolean
 go_combo_pixmaps_select_index (GOComboPixmaps *combo, int i)
 {
@@ -287,6 +300,13 @@ go_combo_pixmaps_select_index (GOComboPixmaps *combo, int i)
 	return TRUE;
 }
 
+/**
+ * go_combo_pixmaps_select_id:
+ * @combo: a #GOComboPixmaps
+ * @id: ID of the element to select
+ *
+ * Returns: %TRUE.
+ **/
 gboolean
 go_combo_pixmaps_select_id (GOComboPixmaps *combo, int id)
 {
@@ -307,6 +327,13 @@ go_combo_pixmaps_select_id (GOComboPixmaps *combo, int id)
 	return TRUE;
 }
 
+/**
+ * go_combo_pixmaps_get_selected:
+ * @combo: a #GOComboPixmaps
+ * @index: (out) (optional): location for the selected index
+ *
+ * Returns: the ID of the selected element.
+ **/
 int
 go_combo_pixmaps_get_selected (GOComboPixmaps const *combo, int *index)
 {
@@ -362,6 +389,12 @@ GSF_CLASS (GOMenuPixmaps, go_menu_pixmaps,
 		  go_menu_pixmaps_class_init, NULL,
 		  GTK_TYPE_MENU)
 
+/**
+ * go_menu_pixmaps_new:
+ * @ncols: number of columns
+ *
+ * Returns: (transfer floating): a new #GOMenuPixmaps.
+ **/
 GOMenuPixmaps *
 go_menu_pixmaps_new (int ncols)
 {
@@ -379,6 +412,15 @@ cb_menu_item_activate (GtkWidget *button, GtkWidget *menu)
 	g_signal_emit (menu, go_menu_pixmaps_signals[CHANGED], 0, id);
 }
 
+/**
+ * go_menu_pixmaps_add_element:
+ * @menu: a #GOMenuPixmaps
+ * @pixbuf: (transfer full): the pixbuf for the new element
+ * @id: ID of the new element
+ * @tooltip: (nullable): tooltip text for the new element
+ *
+ * Adds an element with ID @id to @menu.
+ **/
 void
 go_menu_pixmaps_add_element (GOMenuPixmaps *menu,
 			     GdkPixbuf *pixbuf, int id,

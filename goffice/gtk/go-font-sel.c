@@ -1490,8 +1490,8 @@ go_font_sel_set_sample_text (GOFontSel *gfs, char const *text)
  * go_font_sel_get_sample_attributes:
  * @fs: #GOFontSel
  *
- * Returns: (transfer none): the attributes resulting from the user's choices.
- * Owned by @fs; do not modify.
+ * Returns: (transfer none): the attributes resulting from the user's
+ * choices.  Must not be modified.
  **/
 PangoAttrList *
 go_font_sel_get_sample_attributes (GOFontSel *fs)

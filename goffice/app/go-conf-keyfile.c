@@ -286,7 +286,7 @@ go_conf_get_double (GOConfNode *node, gchar const *key)
  * @key: non-%NULL string.
  *
  * Returns: (transfer full) (nullable): the string value of @node's @key
- * child, or %NULL if it is not set.  The caller needs to free the string.
+ * child, or %NULL if it is not set.
  **/
 gchar *
 go_conf_get_string (GOConfNode *node, gchar const *key)

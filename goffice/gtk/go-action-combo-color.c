@@ -256,6 +256,16 @@ GSF_CLASS (GOActionComboColor, go_action_combo_color,
 	   go_action_combo_color_class_init, NULL,
 	   GTK_TYPE_ACTION)
 
+/**
+ * go_action_combo_color_new:
+ * @action_name: action name
+ * @stock_id: stock icon for the action
+ * @default_color_label: label for the default color entry
+ * @default_color: the default color
+ * @group_key: identifies the color group to use
+ *
+ * Returns: (transfer full): a new #GOActionComboColor.
+ **/
 GOActionComboColor *
 go_action_combo_color_new (char const  *action_name,
 			   char const  *stock_id,
@@ -275,12 +285,26 @@ go_action_combo_color_new (char const  *action_name,
 	return res;
 }
 
+/**
+ * go_action_combo_color_set_group:
+ * @a: a #GOActionComboColor
+ * @group_key: identifies the color group to use
+ *
+ * Sets the color group for @a.  Currently does nothing.
+ **/
 void
 go_action_combo_color_set_group (G_GNUC_UNUSED GOActionComboColor *action, G_GNUC_UNUSED gpointer group_key)
 {
 /* FIXME FIXME FIXME TODO */
 }
 
+/**
+ * go_action_combo_color_get_color:
+ * @a: a #GOActionComboColor
+ * @is_default: (out) (optional): %TRUE if @a is set to its default color
+ *
+ * Returns: the current color of @a.
+ **/
 GOColor
 go_action_combo_color_get_color (GOActionComboColor *a, gboolean *is_default)
 {
@@ -289,6 +313,13 @@ go_action_combo_color_get_color (GOActionComboColor *a, gboolean *is_default)
 	return a->current_color;
 }
 
+/**
+ * go_action_combo_color_set_color:
+ * @a: a #GOActionComboColor
+ * @color: the new color
+ *
+ * Sets the current color of @a.
+ **/
 void
 go_action_combo_color_set_color (GOActionComboColor *a, GOColor color)
 {
@@ -304,6 +335,13 @@ go_action_combo_color_set_color (GOActionComboColor *a, GOColor color)
 			go_combo_color_set_color (GO_TOOL_COMBO_COLOR (ptr->data)->combo, color);
 }
 
+/**
+ * go_action_combo_color_set_allow_alpha:
+ * @a: a #GOActionComboColor
+ * @allow_alpha: whether alpha values can be selected
+ *
+ * Sets whether @a allows alpha values.
+ **/
 void
 go_action_combo_color_set_allow_alpha (GOActionComboColor *a, gboolean allow_alpha)
 {

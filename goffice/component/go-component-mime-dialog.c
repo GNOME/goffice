@@ -102,12 +102,23 @@ GSF_CLASS (GOComponentMimeDialog, go_component_mime_dialog,
 	   go_component_mime_dialog_class_init, go_component_mime_dialog_init,
 	   GTK_TYPE_DIALOG)
 
+/**
+ * go_component_mime_dialog_new:
+ *
+ * Returns: (transfer floating): a new mime type selection dialog.
+ **/
 GtkWidget  *
 go_component_mime_dialog_new ()
 {
 	return GTK_WIDGET (g_object_new (GO_TYPE_COMPONENT_MIME_DIALOG, NULL));
 }
 
+/**
+ * go_component_mime_dialog_get_mime_type:
+ * @dlg: a #GOComponentMimeDialog
+ *
+ * Returns: (nullable): the currently selected mime type.
+ **/
 char const *
 go_component_mime_dialog_get_mime_type (GOComponentMimeDialog *dlg)
 {

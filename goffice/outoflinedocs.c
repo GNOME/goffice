@@ -437,7 +437,7 @@
 /**
  * go_complex_powxD:
  * @dst: (out): destination
- * @e: (out) (optional): binary exponent of the result, or %NULL
+ * @e: (out) (optional): binary exponent of the result
  * @a: first argument
  * @b: second argument
  *
@@ -450,7 +450,7 @@
 /**
  * go_complex_powxl:
  * @dst: (out): destination
- * @e: (out) (optional): binary exponent of the result, or %NULL
+ * @e: (out) (optional): binary exponent of the result
  * @a: first argument
  * @b: second argument
  *
@@ -658,14 +658,14 @@
 
 /**
  * go_cspline_destroyD:
- * @sp: a spline structure returned by go_cspline_init.
+ * @sp: (transfer full): a spline structure returned by go_cspline_init.
  *
  * Frees the spline structure when done.
  */
 
 /**
  * go_cspline_destroyl:
- * @sp: a spline structure returned by go_cspline_init.
+ * @sp: (transfer full): a spline structure returned by go_cspline_init.
  *
  * Frees the spline structure when done.
  */
@@ -699,9 +699,9 @@
  * sp must be a valid spline structure as returned by go_cspline_init.
  * The x values must be sorted in increasing order.
  *
- * Returns: (array length=n) (transfer full): a newly allocated array of
- * the n interpolated derivatives which should be destroyed by a call to
- * g_free when not anymore needed, or %NULL if an error occurred.
+ * Returns: (array length=n) (transfer full) (nullable): a newly allocated
+ * array of the n interpolated derivatives which should be destroyed by a
+ * call to g_free, or %NULL if an error occurred.
  */
 
 /**
@@ -713,9 +713,9 @@
  * sp must be a valid spline structure as returned by go_cspline_init.
  * The x values must be sorted in increasing order.
  *
- * Returns: (array length=n) (transfer full): a newly allocated array of
- * the n interpolated derivatives which should be destroyed by a call to
- * g_free when not anymore needed, or %NULL if an error occurred.
+ * Returns: (array length=n) (transfer full) (nullable): a newly allocated
+ * array of the n interpolated derivatives which should be destroyed by a
+ * call to g_free, or %NULL if an error occurred.
  */
 
 /**
@@ -777,9 +777,9 @@
  * sp must be a valid spline structure as returned by go_cspline_init.
  * The x values must be sorted in increasing order.
  *
- * Returns: (array length=n) (transfer full): a newly allocated array of
- * interpolated values which should be destroyed by a call to g_free when
- * not anymore needed, or %NULL if an error occurred.
+ * Returns: (array length=n) (transfer full) (nullable): a newly allocated
+ * array of interpolated values which should be destroyed by a call to
+ * g_free, or %NULL if an error occurred.
  */
 
 /**
@@ -791,9 +791,9 @@
  * sp must be a valid spline structure as returned by go_cspline_init.
  * The x values must be sorted in increasing order.
  *
- * Returns: (array length=n) (transfer full): a newly allocated array of
- * interpolated values which should be destroyed by a call to g_free when
- * not anymore needed, or %NULL if an error occurred.
+ * Returns: (array length=n) (transfer full) (nullable): a newly allocated
+ * array of interpolated values which should be destroyed by a call to
+ * g_free, or %NULL if an error occurred.
  */
 
 /**

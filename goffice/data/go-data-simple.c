@@ -148,6 +148,12 @@ GSF_CLASS (GODataScalarVal, go_data_scalar_val,
 	   go_data_scalar_val_class_init, NULL,
 	   GO_TYPE_DATA_SCALAR)
 
+/**
+ * go_data_scalar_val_new:
+ * @val: the value.
+ *
+ * Returns: (transfer full): the newly created #GOData.
+ **/
 GOData *
 go_data_scalar_val_new (double val)
 {
@@ -294,6 +300,17 @@ go_data_scalar_str_new_copy (char const *str)
 	return GO_DATA (res);
 }
 
+/**
+ * go_data_scalar_str_set_str: (skip)
+ * @str: the #GODataScalarStr to modify.
+ * @text: the string.
+ * @needs_free: whether the function should free @text.
+ *
+ * Sets @text as the string for @str.  If @needs_free is %TRUE the function
+ * takes ownership of @text and frees it when it is replaced or @str is
+ * destroyed; otherwise @text must remain valid.  The conditional ownership
+ * cannot be expressed to language bindings, hence the (skip).
+ **/
 void
 go_data_scalar_str_set_str (GODataScalarStr *str,
 			    char const *text, gboolean needs_free)
@@ -1092,6 +1109,15 @@ GSF_CLASS (GODataMatrixVal, go_data_matrix_val,
 	   go_data_matrix_val_class_init, NULL,
 	   GO_TYPE_DATA_MATRIX)
 
+/**
+ * go_data_matrix_val_new: (skip)
+ * @val: the values.
+ * @rows: the values number of rows.
+ * @columns: the values number of columns.
+ * @notify: callback to destroy the values if needed.
+ *
+ * Returns: (transfer full): the newly created #GOData.
+ **/
 GOData *
 go_data_matrix_val_new (double *val, unsigned rows, unsigned columns, GDestroyNotify   notify)
 {

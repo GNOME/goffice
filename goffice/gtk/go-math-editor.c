@@ -114,12 +114,23 @@ GSF_CLASS (GoMathEditor, go_math_editor,
 	go_math_editor_class_init, go_math_editor_init,
 	GTK_TYPE_BIN)
 
+/**
+ * go_math_editor_new:
+ *
+ * Returns: (transfer floating): a new #GoMathEditor.
+ **/
 GtkWidget *
 go_math_editor_new (void)
 {
 	return g_object_new (GO_TYPE_MATH_EDITOR, NULL);
 }
 
+/**
+ * go_math_editor_get_inline:
+ * @gme: a #GoMathEditor
+ *
+ * Returns: %TRUE if @gme is in inline mode.
+ **/
 gboolean
 go_math_editor_get_inline (GoMathEditor const *gme)
 {
@@ -127,6 +138,12 @@ go_math_editor_get_inline (GoMathEditor const *gme)
 	return gtk_toggle_button_get_active (gme->inline_btn);
 }
 
+/**
+ * go_math_editor_get_itex:
+ * @gme: a #GoMathEditor
+ *
+ * Returns: (transfer full) (nullable): the itex text of @gme.
+ **/
 char *
 go_math_editor_get_itex (GoMathEditor const *gme)
 {
@@ -138,6 +155,13 @@ go_math_editor_get_itex (GoMathEditor const *gme)
 	return gtk_text_buffer_get_text (gme->itex, &start, &end, TRUE);
 }
 
+/**
+ * go_math_editor_get_mathml:
+ * @gme: a #GoMathEditor
+ *
+ * Returns: (transfer full) (nullable): %NULL; MathML support is not
+ * implemented yet.
+ **/
 char *
 go_math_editor_get_mathml (GoMathEditor const *gme)
 {
@@ -145,12 +169,26 @@ go_math_editor_get_mathml (GoMathEditor const *gme)
 	return NULL; // FIXME
 }
 
+/**
+ * go_math_editor_set_inline:
+ * @gme: a #GoMathEditor
+ * @mode: whether to use inline mode
+ *
+ * Sets the inline mode of @gme.
+ **/
 void go_math_editor_set_inline (GoMathEditor *gme, gboolean mode)
 {
 	g_return_if_fail (GO_IS_MATH_EDITOR (gme));
 	gtk_toggle_button_set_active (gme->inline_btn, mode);
 }
 
+/**
+ * go_math_editor_set_itex:
+ * @gme: a #GoMathEditor
+ * @text: (nullable): the itex text to set
+ *
+ * Sets the itex text of @gme.
+ **/
 void
 go_math_editor_set_itex (GoMathEditor *gme, char const *text)
 {
@@ -158,6 +196,13 @@ go_math_editor_set_itex (GoMathEditor *gme, char const *text)
 	gtk_text_buffer_set_text (gme->itex, (text != NULL)? text: "", -1);
 }
 
+/**
+ * go_math_editor_set_mathml:
+ * @gme: a #GoMathEditor
+ * @text: (nullable): the MathML text to set; currently unused
+ *
+ * MathML support is not implemented yet; this function does nothing.
+ **/
 void
 go_math_editor_set_mathml (GoMathEditor *gme, G_GNUC_UNUSED char const *text)
 {

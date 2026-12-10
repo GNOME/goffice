@@ -714,7 +714,6 @@ static GSList *color_maps;
  * @map: a #GogAxisColorMap
  *
  * Keep a pointer to @map in graph color maps registry.
- * This function does not add a reference to @map.
  **/
 static void
 gog_axis_color_map_registry_add (GogAxisColorMap *map)

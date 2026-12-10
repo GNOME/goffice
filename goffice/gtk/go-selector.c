@@ -187,7 +187,7 @@ cb_palette_deactivate (G_GNUC_UNUSED GOPalette *palette, GOSelector *selector)
  * Creates a new selector, using @palette. Selector button swatch will use
  * swatch render function of @palette.
  *
- * Returns: a new #GtkWidget.
+ * Returns: (transfer floating): a new #GtkWidget.
  **/
 GtkWidget *
 go_selector_new (GOPalette *palette)

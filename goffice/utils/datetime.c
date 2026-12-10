@@ -88,6 +88,15 @@ date_init (void)
 
 /* ------------------------------------------------------------------------- */
 
+/**
+ * go_date_g_to_serial:
+ * @date: a #GDate
+ * @conv: (nullable): date conventions
+ *
+ * Converts @date to a spreadsheet serial number.
+ *
+ * Returns: the serial number of @date.
+ **/
 int
 go_date_g_to_serial (GDate const *date, GODateConventions const *conv)
 {
@@ -104,6 +113,15 @@ go_date_g_to_serial (GDate const *date, GODateConventions const *conv)
 
 /* ------------------------------------------------------------------------- */
 
+/**
+ * go_date_serial_to_g:
+ * @res: (out): location for the resulting #GDate
+ * @serial: a serial number
+ * @conv: (nullable): date conventions
+ *
+ * Converts @serial to a #GDate stored in @res.  @res is set to an invalid
+ * date if @serial is out of range or cannot be represented.
+ **/
 void
 go_date_serial_to_g (GDate *res, int serial, GODateConventions const *conv)
 {
@@ -127,6 +145,13 @@ go_date_serial_to_g (GDate *res, int serial, GODateConventions const *conv)
 
 /* ------------------------------------------------------------------------- */
 
+/**
+ * go_date_timet_to_serial_raw:
+ * @t: a time
+ * @conv: (nullable): date conventions
+ *
+ * Returns: the raw serial number for @t.
+ **/
 double
 go_date_timet_to_serial_raw (time_t t, GODateConventions const *conv)
 {
@@ -143,6 +168,14 @@ go_date_timet_to_serial_raw (time_t t, GODateConventions const *conv)
 
 /* ------------------------------------------------------------------------- */
 
+/**
+ * go_date_serial_raw_to_serial:
+ * @raw: a raw serial number
+ *
+ * Rounds @raw to the nearest day.
+ *
+ * Returns: the serial number of the day.
+ **/
 int
 go_date_serial_raw_to_serial (double raw)
 {
@@ -151,6 +184,13 @@ go_date_serial_raw_to_serial (double raw)
 
 /* ------------------------------------------------------------------------- */
 
+/**
+ * go_date_timet_to_serial:
+ * @t: a time
+ * @conv: (nullable): date conventions
+ *
+ * Returns: the serial number of the day of @t.
+ **/
 int
 go_date_timet_to_serial (time_t t, GODateConventions const *conv)
 {
@@ -159,6 +199,14 @@ go_date_timet_to_serial (time_t t, GODateConventions const *conv)
 
 /* ------------------------------------------------------------------------- */
 
+/**
+ * go_date_serial_to_timet:
+ * @serial: a serial number
+ * @conv: (nullable): date conventions
+ *
+ * Returns: the time_t corresponding to @serial, or -1 if @serial cannot be
+ * represented.
+ **/
 time_t
 go_date_serial_to_timet (int serial, GODateConventions const *conv)
 {
@@ -177,6 +225,12 @@ go_date_serial_to_timet (int serial, GODateConventions const *conv)
 /* This is time-only assuming a 24h day.  It probably loses completely on */
 /* days with summer time ("daylight savings") changes.  */
 
+/**
+ * go_date_serial_raw_to_seconds:
+ * @raw: a raw serial number
+ *
+ * Returns: the number of seconds in the fractional part of @raw.
+ **/
 int
 go_date_serial_raw_to_seconds (double raw)
 {
@@ -186,6 +240,12 @@ go_date_serial_raw_to_seconds (double raw)
 
 /* ------------------------------------------------------------------------- */
 
+/**
+ * go_date_timet_to_seconds:
+ * @t: a time
+ *
+ * Returns: the number of seconds of @t since midnight.
+ **/
 int
 go_date_timet_to_seconds (time_t t)
 {
@@ -196,6 +256,13 @@ go_date_timet_to_seconds (time_t t)
 
 /* ------------------------------------------------------------------------- */
 
+/**
+ * go_date_g_months_between:
+ * @date1: first date
+ * @date2: second date
+ *
+ * Returns: the whole number of months between @date1 and @date2.
+ **/
 int
 go_date_g_months_between (GDate const *date1, GDate const *date2)
 {
@@ -211,6 +278,13 @@ go_date_g_months_between (GDate const *date1, GDate const *date2)
 
 /* ------------------------------------------------------------------------- */
 
+/**
+ * go_date_g_years_between:
+ * @date1: first date
+ * @date2: second date
+ *
+ * Returns: the whole number of years between @date1 and @date2.
+ **/
 int
 go_date_g_years_between (GDate const *date1, GDate const *date2)
 {
@@ -540,6 +614,12 @@ go_coupdaysnc (GDate const *settlement, GDate const *maturity,
 	return go_date_days_between_basis (settlement, &next_coupon, conv->basis);
 }
 
+/**
+ * go_date_convention_base:
+ * @conv: date conventions
+ *
+ * Returns: the epoch year of @conv: 1900 or 1904.
+ **/
 int
 go_date_convention_base (GODateConventions const *conv)
 {
@@ -547,6 +627,12 @@ go_date_convention_base (GODateConventions const *conv)
 	return conv->use_1904 ? 1904 : 1900;
 }
 
+/**
+ * go_date_conv_from_str:
+ * @s: a date convention string
+ *
+ * Returns: (nullable): the #GODateConventions matching @s.
+ **/
 const GODateConventions *
 go_date_conv_from_str (const char *s)
 {
@@ -564,6 +650,13 @@ go_date_conv_from_str (const char *s)
 	return NULL;
 }
 
+/**
+ * go_date_conv_equal:
+ * @a: date conventions
+ * @b: date conventions
+ *
+ * Returns: %TRUE if @a and @b use the same convention.
+ **/
 gboolean
 go_date_conv_equal (const GODateConventions *a, const GODateConventions *b)
 {
@@ -573,6 +666,16 @@ go_date_conv_equal (const GODateConventions *a, const GODateConventions *b)
 	return a->use_1904 == b->use_1904;
 }
 
+/**
+ * go_date_conv_translate:
+ * @f: a raw serial number
+ * @src: date conventions of @f
+ * @dst: date conventions to translate to
+ *
+ * Translates the raw serial number @f from @src to @dst.
+ *
+ * Returns: the translated serial number.
+ **/
 double
 go_date_conv_translate (double f,
 			const GODateConventions *src,
@@ -615,6 +718,14 @@ deal_with_spaces (char *buf)
 	return g_strdup (buf);
 }
 
+/**
+ * go_date_weekday_name:
+ * @wd: a weekday
+ * @abbrev: whether to return an abbreviated name
+ *
+ * Returns: (transfer full) (nullable): the localized name of @wd, or %NULL
+ * if @wd is invalid.
+ **/
 char *
 go_date_weekday_name (GDateWeekday wd, gboolean abbrev)
 {
@@ -632,6 +743,14 @@ go_date_weekday_name (GDateWeekday wd, gboolean abbrev)
 	return deal_with_spaces (buf);
 }
 
+/**
+ * go_date_month_name:
+ * @m: a month
+ * @abbrev: whether to return an abbreviated name
+ *
+ * Returns: (transfer full) (nullable): the localized name of @m, or %NULL
+ * if @m is invalid.
+ **/
 char *
 go_date_month_name (GDateMonth m, gboolean abbrev)
 {

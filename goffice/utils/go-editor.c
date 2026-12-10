@@ -49,9 +49,9 @@ struct _GOEditor {
 /**
  * go_editor_new:
  *
- * Returns: (transfer full): a new GOEditor object, which is used to store a collection of
- * 	property edition widgets (pages). The returned object must be freed
- * 	using @go_editor_free.
+ * Returns: (transfer full): a new GOEditor object, which is used to store a
+ * 	collection of property edition widgets (pages).  Free it with
+ * 	go_editor_free().
  **/
 GOEditor *
 go_editor_new (void)
@@ -77,7 +77,7 @@ page_free (GOEditorPage *page)
 
 /**
  * go_editor_free:
- * @editor: (nullable): a #GOEditor
+ * @editor: (transfer full) (nullable): a #GOEditor
  *
  * Frees a GOEditor object.
  **/

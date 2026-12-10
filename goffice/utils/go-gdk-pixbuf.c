@@ -38,7 +38,7 @@
  * Intelligent pixbuf scaling.
  *
  * Deprecated: 0.9.6 use go_image_get_scaled_pixbuf() instead
- * Returns: (transfer full): a new GdkPixbuf reference.
+ * Returns: (transfer full) (nullable): a new GdkPixbuf
  **/
 /* FIXME: deprecate, use go_image_get_scaled_pixbuf instead*/
 GdkPixbuf *
@@ -88,7 +88,7 @@ new_from_data (gconstpointer data, size_t length)
  * which case the resource manager is queried instead of loading a file.
  *
  * Since: 0.9.6
- * Returns: (transfer full): a GdkPixbuf that the caller is responsible for.
+ * Returns: (transfer full) (nullable): a GdkPixbuf
  **/
 GdkPixbuf *
 go_gdk_pixbuf_load_from_file (char const *filename)
@@ -126,7 +126,7 @@ go_gdk_pixbuf_load_from_file (char const *filename)
  * which case the resource manager is queried instead of loading a file.
  *
  * Deprecated: 0.9.6 use go_gdk_pixbuf_load_from_file() instead
- * Returns: (transfer full): a GdkPixbuf that the caller is responsible for.
+ * Returns: (transfer full) (nullable): a GdkPixbuf
  **/
 GdkPixbuf *
 go_gdk_pixbuf_new_from_file (char const *filename)

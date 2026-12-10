@@ -1150,14 +1150,12 @@ go_url_encode (gchar const *uri_fragment, int type)
  * go_url_check_extension:
  * @uri: Uri
  * @std_ext: Standard extension for the content type
- * @new_uri: (out) (optional) (nullable): New uri
+ * @new_uri: (out) (optional) (nullable) (transfer full): the (optionally)
+ *           modified uri
  *
  * Modifies given @uri by adding the extension @std_ext if needed.
  * If no @std_ext is given or @uri already has some extension,
  * it just copies @uri.
- *
- * Value in new_uri:  newly allocated string which you should free after
- *                    use, containing (optionally) modified uri.
  *
  * Returns: %FALSE if the URI has an extension not matching @std_ext
  */

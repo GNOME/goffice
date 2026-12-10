@@ -1258,7 +1258,7 @@ gog_view_get_toolkit (GogView *view)
  * @view: #GogView
  * @x: pointer horizontal position, in renderer units
  * @y: pointer vertical position, in renderer units
- * @gobj: (out) (optional) (nullable): location for the pointed object, set to
+ * @gobj: (out) (optional) (nullable) (transfer none): location for the pointed object, set to
  * %NULL if there is no tool at that position
  *
  * Looks, in the order of the toolkit of @view, for the first tool that applies
@@ -1305,9 +1305,9 @@ gog_view_get_tool_at_point (GogView *view, double x, double y, GogObject **gobj)
  * @view: #GogView
  * @x: cursor x position, in renderer units
  * @y: cursor y position, in renderer units
- * @obj: (out) (optional) (nullable): location for the pointed object, set to
+ * @obj: (out) (optional) (nullable) (transfer none): location for the pointed object, set to
  * %NULL if there is none
- * @tool: (out) (optional) (nullable): location for the pointed tool, left
+ * @tool: (out) (optional) (nullable) (transfer none): location for the pointed tool, left
  * unchanged if there is none
  *
  * Gets view under cursor, searching recursively from @view. The children are

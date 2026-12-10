@@ -6276,12 +6276,13 @@ go_format_new_from_XL (char const *str)
 
 #ifdef DEFINE_COMMON
 /**
- * go_format_new_markup:
+ * go_format_new_markup: (skip)
  * @markup: #PangoAttrList
- * @add_ref: boolean
+ * @add_ref: whether to add a reference to @markup instead of absorbing it
  *
- * If @add_ref is %FALSE absorb the reference to @markup, otherwise add a
- * reference.
+ * If @add_ref is %FALSE the function absorbs the caller's reference to
+ * @markup, otherwise it adds a reference.  The conditional ownership of
+ * @markup cannot be expressed to language bindings, hence the (skip).
  *
  * Returns: (transfer full): A new format.
  **/

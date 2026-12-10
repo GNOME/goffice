@@ -455,7 +455,7 @@ go_graph_widget_set_size_mode (GOGraphWidget         *widget,
  * If graph is NULL, the graph will be auto-created, and a
  * #GogChart will be added graph.
  *
- * Returns: the newly created #GOGraphWidget.
+ * Returns: (transfer floating): the newly created #GOGraphWidget.
  **/
 GtkWidget *
 go_graph_widget_new (GogGraph *graph)

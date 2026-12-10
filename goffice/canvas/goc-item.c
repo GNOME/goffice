@@ -333,8 +333,8 @@ _goc_item_update_bounds (GocItem *item)
  *  name/value pairs, followed by %NULL
  *
  * Creates a new item of type @type in group @parent. Properties can be
- * set just the same way they are in #g_object_new.  The new item is
- * owned by @parent; use goc_item_destroy() to destroy it.
+ * set just the same way they are in #g_object_new.  Use goc_item_destroy()
+ * to destroy the item.
  *
  * Returns: (transfer none) (nullable): the newly created #GocItem or
  * %NULL if @parent is not a #GocGroup.
@@ -375,7 +375,7 @@ goc_item_destroy (GocItem *item)
 /**
  * goc_item_set:
  * @item: #GocItem
- * @first_arg_name: property name or %NULL
+ * @first_arg_name: (nullable): property name
  * @...: value for the first property, followed optionally by more
  *  name/value pairs, followed by %NULL
  *
@@ -401,7 +401,7 @@ goc_item_set (GocItem *item, const gchar *first_arg_name, ...)
  * @item: #GocItem
  * @x: horizontal position
  * @y: vertical position
- * @near_item: (out): where to store the nearest item
+ * @near_item: (out) (transfer none): where to store the nearest item
  *
  * Evaluates the distance between the point (@x,@y) and the nearest point
  * of @item.  @x and @y are in the coordinate system of @item's parent
@@ -1006,18 +1006,20 @@ goc_item_clone (GocItem *item)
 }
 
 /**
- * goc_item_duplicate:
+ * goc_item_duplicate: (skip)
  * @item: #GocItem
  * @parent: (nullable): #GocGroup
  *
- * Creates a new GocItem identical to @item inside the parent GocGroup if not
- * %NULL.  The new item is owned by @parent.  Passing %NULL is deprecated: it
- * emits a warning; goc_item_clone() should be used instead.  In that case the
- * returned item is owned by the caller and must be released with
- * g_object_unref().
+ * Creates a new GocItem identical to @item inside the parent GocGroup if
+ * not %NULL.  Passing %NULL is deprecated: it emits a warning;
+ * goc_item_clone() should be used instead.  In that case the returned item
+ * is owned by the caller and must be released with g_object_unref().
+ * Otherwise @parent owns the returned item and it must be destroyed with
+ * goc_item_destroy().  The ownership of the result is thus conditional,
+ * which cannot be expressed to language bindings, hence the (skip).
  *
- * Returns: (transfer none) (nullable): The duplicated item or %NULL if the
- * duplication was not possible.
+ * Returns: the duplicated item or %NULL if the duplication was not
+ * possible.
  */
 GocItem *
 goc_item_duplicate (GocItem *item, GocGroup *parent)

@@ -204,7 +204,7 @@ SUFFIX(go_cspline_init) (DOUBLE const *x, DOUBLE const *y, int n,
 
 /**
  * go_cspline_destroy:
- * @sp: a spline structure returned by go_cspline_init.
+ * @sp: (transfer full): a spline structure returned by go_cspline_init.
  *
  * Frees the spline structure when done.
  */
@@ -326,9 +326,9 @@ DOUBLE SUFFIX(go_cspline_get_deriv) (SUFFIX(GOCSpline) const *sp, DOUBLE x)
  * sp must be a valid spline structure as returned by go_cspline_init.
  * The x values must be sorted in increasing order.
  *
- * Returns: (array length=n) (transfer full): a newly allocated array of
- * interpolated values which should be destroyed by a call to g_free when
- * not anymore needed, or %NULL if an error occurred.
+ * Returns: (array length=n) (transfer full) (nullable): a newly allocated
+ * array of interpolated values which should be destroyed by a call to
+ * g_free, or %NULL if an error occurred.
  */
 DOUBLE *SUFFIX(go_cspline_get_values) (SUFFIX(GOCSpline) const *sp, DOUBLE const *x, int n)
 {
@@ -360,9 +360,9 @@ DOUBLE *SUFFIX(go_cspline_get_values) (SUFFIX(GOCSpline) const *sp, DOUBLE const
  * sp must be a valid spline structure as returned by go_cspline_init.
  * The x values must be sorted in increasing order.
  *
- * Returns: (array length=n) (transfer full): a newly allocated array of
- * the n interpolated derivatives which should be destroyed by a call to
- * g_free when not anymore needed, or %NULL if an error occurred.
+ * Returns: (array length=n) (transfer full) (nullable): a newly allocated
+ * array of the n interpolated derivatives which should be destroyed by a
+ * call to g_free, or %NULL if an error occurred.
  */
 DOUBLE *SUFFIX(go_cspline_get_derivs) (SUFFIX(GOCSpline) const *sp, DOUBLE const *x, int n)
 {

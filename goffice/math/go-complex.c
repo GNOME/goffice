@@ -478,7 +478,7 @@ SUFFIX(mulmod1) (SUFFIX(GOQuad) *dst, SUFFIX(GOQuad) const *qa_, DOUBLE b)
 /**
  * go_complex_powx:
  * @dst: (out): destination
- * @e: (out) (optional): binary exponent of the result, or %NULL
+ * @e: (out) (optional): binary exponent of the result
  * @a: first argument
  * @b: second argument
  *

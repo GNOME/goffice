@@ -605,7 +605,7 @@ go_color_palette_set_allow_alpha (GOColorPalette *pal, gboolean allow_alpha)
  * @default_color: #GOColor
  * @cg: #GOColorGroup
  *
- * Returns: A new palette
+ * Returns: (transfer floating): a new palette
  **/
 GtkWidget *
 go_color_palette_new (char const *no_color_label,

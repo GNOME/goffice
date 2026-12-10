@@ -369,7 +369,7 @@ go_combo_color_set_icon (GOComboColor *cc, GdkPixbuf *icon)
  * Default constructor. Pass an optional icon and an optional label for the
  * no/auto color button.
  *
- * Returns: The newly constructed combo.
+ * Returns: (transfer floating): the newly constructed combo.
  **/
 GtkWidget *
 go_combo_color_new (GdkPixbuf *icon, char const *no_color_label,

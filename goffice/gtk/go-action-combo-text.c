@@ -236,12 +236,26 @@ GSF_CLASS (GOActionComboText, go_action_combo_text,
 	   go_action_combo_text_class_init, NULL,
 	   GTK_TYPE_ACTION)
 
+/**
+ * go_action_combo_text_add_item:
+ * @a: a #GOActionComboText
+ * @item: the item to add
+ *
+ * Adds @item to the elements of @a.
+ **/
 void
 go_action_combo_text_add_item (GOActionComboText *taction, char const *item)
 {
 	taction->elements = g_slist_append (taction->elements, g_strdup (item));
 }
 
+/**
+ * go_action_combo_text_set_width:
+ * @a: a #GOActionComboText
+ * @largest_elem: (nullable): the widest element to size the entry for
+ *
+ * Sets the entry width of @a to fit @largest_elem.
+ **/
 void
 go_action_combo_text_set_width (GOActionComboText *taction, char const *largest_elem)
 {
@@ -249,6 +263,12 @@ go_action_combo_text_set_width (GOActionComboText *taction, char const *largest_
 	taction->largest_elem = g_strdup (largest_elem);
 }
 
+/**
+ * go_action_combo_text_get_entry:
+ * @a: a #GOActionComboText
+ *
+ * Returns: (nullable): the current entry text of @a.
+ **/
 char const *
 go_action_combo_text_get_entry (GOActionComboText const *a)
 {

@@ -828,7 +828,8 @@ gog_plot_foreach_elem (GogPlot *plot, gboolean only_visible,
  * gog_plot_get_series:
  * @plot: #GogPlot
  *
- * Returns: (transfer none) (element-type GogSeries) : A list of the series in @plot.  Do not modify or free the list.
+ * Returns: (transfer none) (element-type GogSeries): a list of the series
+ * in @plot.  The list must not be modified.
  **/
 GSList const *
 gog_plot_get_series (GogPlot const *plot)
@@ -851,7 +852,7 @@ gog_plot_get_series (GogPlot const *plot)
  *
  * Caller is responsible for unrefing ::fmt.
  *
- * Returns: (transfer none): The data providing the bound (does not add a ref)
+ * Returns: (transfer none): the data providing the bound
  **/
 GOData *
 gog_plot_get_axis_bounds (GogPlot *plot, GogAxisType axis,
@@ -1335,7 +1336,7 @@ GSF_CLASS_ABSTRACT (GogPlotView, gog_plot_view,
  * @view: #GogPlotView
  * @x: x position
  * @y: y position
- * @series: (out): where to store the series
+ * @series: (out) (transfer none): where to store the series
  *
  * Search a data represented at (@x,@y) in @view and set @series on success.
  *

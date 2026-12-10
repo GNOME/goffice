@@ -796,8 +796,8 @@ gog_graph_set_theme (GogGraph *graph, GogTheme *theme)
  * gog_graph_get_data:
  * @graph: #GogGraph
  *
- * Returns: (element-type GOData) (transfer none): a list of the GOData objects that are data to the graph.
- * The caller should _not_ modify or free the list.
+ * Returns: (element-type GOData) (transfer none) (nullable): a list of the
+ * GOData objects that are data to the graph.  The list must not be modified.
  **/
 GSList *
 gog_graph_get_data (GogGraph const *graph)
@@ -811,9 +811,11 @@ gog_graph_get_data (GogGraph const *graph)
  * @graph: #GogGraph
  * @dat: #GOData
  *
- * Returns: (transfer full): @dat or something equivalent to it that already exists in the graph.
- * 	Otherwise use @dat.  Adds a gobject ref to the target and increments a
- *	 count of the number of refs made from this #GogGraph.
+ * Adds a reference to @dat, or to an equal GOData already in @graph, and
+ * increments the count of references made from this #GogGraph.
+ *
+ * Returns: (transfer full) (nullable): @dat, or the equal GOData already
+ * in @graph, or %NULL if @dat is %NULL.
  **/
 GOData *
 gog_graph_ref_data (GogGraph *graph, GOData *dat)

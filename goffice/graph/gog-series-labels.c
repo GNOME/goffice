@@ -1676,12 +1676,26 @@ gog_series_labels_get_position (GogSeriesLabels const *lbls)
 		lbls->default_pos: lbls->position;
 }
 
+/**
+ * gog_series_labels_scalar_get_element:
+ * @lbls: #GogSeriesLabels
+ *
+ * Returns: (transfer none) (nullable): the #GogSeriesLabelElt of @lbls.
+ **/
 GogSeriesLabelElt const *gog_series_labels_scalar_get_element (GogSeriesLabels const *lbls)
 {
 	g_return_val_if_fail (GOG_IS_SERIES_LABELS (lbls), NULL);
 	return lbls->elements;
 }
 
+/**
+ * gog_series_labels_vector_get_element:
+ * @lbls: #GogSeriesLabels
+ * @n: element index
+ *
+ * Returns: (transfer none) (nullable): the @n-th #GogSeriesLabelElt of
+ * @lbls.
+ **/
 GogSeriesLabelElt const *gog_series_labels_vector_get_element (GogSeriesLabels const *lbls, unsigned n)
 {
 	GogObject *obj;

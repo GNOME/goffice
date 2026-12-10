@@ -1101,7 +1101,7 @@ gog_series_set_index (GogSeries *series, int ind, gboolean is_manual)
  * Gets the _source_ of the name associated with the series.
  * NOTE : this is _NOT_ the actual name.
  *
- * Returns: (transfer none): a #GODataScalar, without added reference.
+ * Returns: (transfer none): a #GODataScalar.
  **/
 GOData *
 gog_series_get_name (GogSeries const *series)

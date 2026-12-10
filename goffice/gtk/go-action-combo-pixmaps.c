@@ -246,6 +246,15 @@ GSF_CLASS (GOActionComboPixmaps, go_action_combo_pixmaps,
 	   go_action_combo_pixmaps_class_init, NULL,
 	   GTK_TYPE_ACTION)
 
+/**
+ * go_action_combo_pixmaps_new:
+ * @name: action name
+ * @elements: the pixmap elements; must stay valid
+ * @ncols: number of columns
+ * @nrows: number of rows
+ *
+ * Returns: (transfer full): a new #GOActionComboPixmaps.
+ **/
 GOActionComboPixmaps *
 go_action_combo_pixmaps_new (char const *name,
 			     GOActionComboPixmapsElement const *elements,
@@ -268,6 +277,13 @@ go_action_combo_pixmaps_new (char const *name,
 	return paction;
 }
 
+/**
+ * go_action_combo_pixmaps_get_selected:
+ * @action: a #GOActionComboPixmaps
+ * @indx: (out) (optional): location for the selected index; currently unused
+ *
+ * Returns: the ID of the selected element.
+ **/
 int
 go_action_combo_pixmaps_get_selected (GOActionComboPixmaps *paction, G_GNUC_UNUSED int *indx)
 {
@@ -276,6 +292,15 @@ go_action_combo_pixmaps_get_selected (GOActionComboPixmaps *paction, G_GNUC_UNUS
 	return paction->selected_id;
 }
 
+/**
+ * go_action_combo_pixmaps_select_id:
+ * @action: a #GOActionComboPixmaps
+ * @id: the ID to select
+ *
+ * Selects the element with ID @id in all proxies of @action.
+ *
+ * Returns: %TRUE.
+ **/
 gboolean
 go_action_combo_pixmaps_select_id (GOActionComboPixmaps *paction, int id)
 {

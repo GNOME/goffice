@@ -63,7 +63,7 @@ go_conf_closure_free (GOConfClosure *cls)
  **/
 /**
  * go_conf_free_node:
- * @node: (nullable): #GOConfNode
+ * @node: (transfer full) (nullable): #GOConfNode
  *
  * Frees @node.
  **/

@@ -63,10 +63,9 @@ go_styled_object_get_type (void)
 /**
  * go_styled_object_set_style:
  * @gso: a #GOStyledObject
- * @style: a #GOStyle
+ * @style: (transfer none): a #GOStyle
  *
- * Sets a new style for @gso, and emits "style-changed" signal. This function
- * does not take ownership of @style.
+ * Sets a new style for @gso, and emits "style-changed" signal.
  *
  * The best way to change the style is to set the "style" property.
  *
@@ -120,7 +119,7 @@ go_styled_object_set_style (GOStyledObject *gso, GOStyle *style)
  * go_styled_object_get_style:
  * @gso: a #GOStyledObject
  *
- * Simply an accessor function that returns @gso->style, without referencing it.
+ * Simply an accessor function that returns @gso->style.
  *
  * Returns: (transfer none) (nullable): the styled object's #GOStyle
  **/
@@ -137,8 +136,8 @@ go_styled_object_get_style (GOStyledObject *gso)
  * go_styled_object_get_auto_style:
  * @gso: a #GOStyledObject
  *
- * This function returns a new style that is initialized with the auto values for @gso.
- * Caller is responsible for the result.
+ * This function returns a new style that is initialized with the auto values
+ * for @gso.
  *
  * Returns: (transfer full) (nullable): a new #GOStyle
  **/

@@ -134,7 +134,6 @@ go_gtk_dialog_add_button (GtkDialog *dialog, char const* text, char const* stock
  *
  * A helper function to load UI data from a #GsfInput. Handles uncompression
  * and optionally loads from file if uncompressed to support relative paths.
- * This function takes ownership of @src.
  *
  * Returns: %TRUE on success.
  **/

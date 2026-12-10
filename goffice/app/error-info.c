@@ -228,7 +228,7 @@ go_error_info_unshare (GOErrorInfo *error)
  * @error: #GOErrorInfo
  * @details: (transfer full) (nullable): #GOErrorInfo to add
  *
- * Takes ownership of @details and adds it to the details of @error. If
+ * Adds @details to the details of @error. If
  * @details has no message, its details are merged into @error and the empty
  * container is released. Does nothing if @details is %NULL.
  **/
@@ -255,9 +255,9 @@ go_error_info_add_details (GOErrorInfo *error, GOErrorInfo *details)
  * @details: (element-type GOErrorInfo) (transfer full) (nullable): a list of
  *           #GOErrorInfo to add
  *
- * Takes ownership of @details and all its elements, adding them to the
- * details of @error. Empty containers in @details are replaced by their own
- * details. Does nothing if @details is %NULL.
+ * Adds @details and all its elements to the details of @error. Empty
+ * containers in @details are replaced by their own details. Does nothing
+ * if @details is %NULL.
  **/
 void
 go_error_info_add_details_list (GOErrorInfo *error, GSList *details)
@@ -288,7 +288,7 @@ go_error_info_add_details_list (GOErrorInfo *error, GSList *details)
 
 /**
  * go_error_info_free:
- * @error: (nullable): #GOErrorInfo to free
+ * @error: (transfer full) (nullable): #GOErrorInfo to free
  *
  * Releases a reference on @error. When the last reference is released, the
  * message and all attached details are freed. Does nothing if @error is %NULL.

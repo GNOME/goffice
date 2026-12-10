@@ -1165,8 +1165,8 @@ gog_chart_axis_set_assign (GogChart *chart, GogAxisSet axis_set)
  * @target: the #GogAxisType to look for
  *
  * Returns: (element-type GogAxis) (transfer container) (nullable): a list
- * which the caller must free of all axes of type @target associated with
- * @chart.  The list is %NULL if @chart has no such axis.
+ * of all axes of type @target associated with @chart, or %NULL if @chart
+ * has no such axis.
  **/
 GSList *
 gog_chart_get_axes (GogChart const *chart, GogAxisType target)
@@ -1773,9 +1773,8 @@ static GSF_CLASS (GogChartView, gog_chart_view,
  * @view: a #GogView, which must be the view of a #GogChart
  *
  * Returns: (transfer none) (nullable): the plot area of @view, in view
- * coordinates, as computed by its last size allocation.  The area is owned by
- * @view.  %NULL is returned, with a critical warning, if @view is not a chart
- * view.
+ * coordinates, as computed by its last size allocation.  %NULL is returned,
+ * with a critical warning, if @view is not a chart view.
  **/
 GogViewAllocation const *
 gog_chart_view_get_plot_area (GogView const *view)

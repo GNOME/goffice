@@ -1108,15 +1108,18 @@ dataset_dup (GogDataset const *src, GogDataset *dst)
 }
 
 /**
- * gog_object_dup:
+ * gog_object_dup: (skip)
  * @src: #GogObject
  * @new_parent: (nullable): #GogObject the parent tree for the object
  * @datadup: (scope call) (nullable): a function to duplicate the data; a
  *  default one is used if %NULL
  *
- * Creates a deep copy of @src using @new_parent as its parent.
+ * Creates a deep copy of @src using @new_parent as its parent.  If
+ * @new_parent is %NULL the caller owns the returned object; otherwise
+ * @new_parent owns it.  The conditional ownership cannot be expressed to
+ * language bindings, hence the (skip).
  *
- * Returns: (transfer full): the duplicated object
+ * Returns: the duplicated object
  **/
 GogObject *
 gog_object_dup (GogObject const *src, GogObject *new_parent, GogDataDuplicator datadup)
@@ -1239,7 +1242,7 @@ gog_object_get_theme (GogObject const *obj)
  * gog_object_get_name:
  * @obj: a #GogObject
  *
- * Returns: (transfer none) (nullable): a name owned by @obj.
+ * Returns: (transfer none) (nullable): the name of @obj.
  **/
 char const *
 gog_object_get_name (GogObject const *obj)
@@ -1283,7 +1286,7 @@ gog_object_set_name (GogObject *obj, char *name, G_GNUC_UNUSED GError **err)
  * @filter: (nullable): a #GogObjectRole to use as a filter
  *
  * Returns: (element-type GogObject) (transfer container): list of @obj's
- * Children.  Caller must free the list, but not the children.
+ * children.
  **/
 GSList *
 gog_object_get_children (GogObject const *obj, GogObjectRole const *filter)
@@ -1419,7 +1422,7 @@ gog_role_cmp_full (GogObjectRole const *a, GogObjectRole const *b)
  * @parent: a #GogObject
  *
  * Returns: (element-type GogObjectRole) (transfer container): a list
- * of GogObjectRoles that could be added. The resulting list needs to be freed
+ * of GogObjectRoles that could be added.
  **/
 GSList *
 gog_object_possible_additions (GogObject const *parent)
@@ -1995,12 +1998,9 @@ gog_object_add_by_name (GogObject *parent,
  * @child: (transfer full) (nullable): #GogObject
  *
  * Adds @child to @parent in the role named @role, creating a new object
- * when @child is %NULL.  Unlike gog_object_add_by_name(), the ownership
- * of @child is unconditional: it is consumed on success and on every
- * failure, so callers must not use their reference after a %NULL return.
+ * when @child is %NULL.
  *
- * Returns: (transfer none) (nullable): the child, or %NULL on failure;
- * @child has been consumed either way.
+ * Returns: (transfer none) (nullable): the child, or %NULL on failure.
  **/
 GogObject *
 gog_object_add_by_name2 (GogObject *parent,

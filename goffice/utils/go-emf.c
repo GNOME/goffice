@@ -219,6 +219,15 @@ go_emf_get_canvas (GOEmf *emf)
 	return (GObject *) canvas;
 }
 
+/**
+ * go_emf_new_from_file:
+ * @filename: path to an EMF file
+ * @error: (out) (optional) (nullable): location to store error
+ *
+ * Creates a new EMF image from a file.
+ *
+ * Returns: (transfer full) (nullable): a new #GOImage or %NULL on error.
+ **/
 GOImage *
 go_emf_new_from_file (char const *filename, GError **error)
 {
@@ -263,6 +272,16 @@ go_emf_new_from_file (char const *filename, GError **error)
 	return image;
 }
 
+/**
+ * go_emf_new_from_data:
+ * @data: (array length=length) (element-type guint8): the EMF data
+ * @length: the data length in bytes
+ * @error: (out) (optional) (nullable): location to store error
+ *
+ * Creates a new EMF image from data.
+ *
+ * Returns: (transfer full) (nullable): a new #GOImage or %NULL on error.
+ **/
 GOImage *
 go_emf_new_from_data (guint8 const *data, size_t length, GError **error)
 {

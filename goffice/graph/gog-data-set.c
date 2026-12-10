@@ -85,7 +85,7 @@ gog_dataset_dims (GogDataset const *set, int *first, int *last)
  * @dim_i: dimension index
  *
  * Returns: (transfer none) (nullable): the GOData associated with dimension
- * @dim_i, or %NULL on failure.  No reference is added.
+ * @dim_i, or %NULL on failure.
  **/
 GOData *
 gog_dataset_get_dim (GogDataset const *set, int dim_i)

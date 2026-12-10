@@ -267,7 +267,7 @@ go_cmd_context_progress_message_set (GOCmdContext *context, gchar const *msg)
  *
  * Request a password from @context.
  *
- * Returns: (transfer full) (nullable): a newly allocated password string, or %NULL
+ * Returns: (transfer full) (nullable): a newly allocated password string
  **/
 char *
 go_cmd_context_get_password (GOCmdContext *context, char const *filename)

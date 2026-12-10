@@ -421,12 +421,11 @@ go_component_set_default_size (GOComponent *component, double width, double asce
 /**
  * go_component_set_data:
  * @component: #GOComponent
- * @data: (array length=length) (element-type guint8): new data
+ * @data: (array length=length) (element-type guint8) (transfer none): new data
  * @length: length of @data in bytes
  *
- * Sets the data embedded in @component. The component does not take ownership
- * of @data, it must remain valid until the data is replaced or @component is
- * destroyed.
+ * Sets the data embedded in @component.  @data must remain valid until the
+ * data is replaced or @component is destroyed.
  **/
 void
 go_component_set_data (GOComponent *component, char const *data, int length)

@@ -47,6 +47,14 @@ static void go_plugin_loader_module_load_service_plugin_loader (GOPluginLoader *
 
 static GHashTable *go_plugin_loader_module_known_deps = NULL;
 
+/**
+ * go_plugin_loader_module_register_version:
+ * @id: plugin ID
+ * @ver: version to expect for @id
+ *
+ * Registers @ver as the version to expect for plugin @id.  The strings are
+ * not copied and must stay valid.
+ **/
 void
 go_plugin_loader_module_register_version (char const *id, char const *version)
 {
