@@ -509,6 +509,12 @@ test_shortest_flags (void)
 	test1d ("-!010g", 1.5, "1.5       ");	// '-' wins over '0'
 	test1d ("+!10g", 1.5, "      +1.5");
 
+	// Exact halfway cases.  A lone '!' rounds to even, '^' rounds
+	// away from zero.  The exact value here is 16.0000152587890625.
+	test1d ("!g", 16.0000152587890625, "16.000015258789062");
+	test1d ("!^g", 16.0000152587890625, "16.000015258789063");
+	test1d ("!^G", 16.0000152587890625, "16.000015258789063");
+
 	// A width that is too small does not truncate
 	test1d ("!5g", 1e30, "1e+30");
 	test1d ("!3g", 1e30, "1e+30");

@@ -8,9 +8,9 @@ G_BEGIN_DECLS
 
 /* ------------------------------------------------------------------------- */
 
-int go_ryu_d2s_buffered_n (double d, char *dst);
+int go_ryu_d2s_buffered_n (double d, gboolean ties_away, char *dst);
 #ifdef GOFFICE_WITH_LONG_DOUBLE
-int go_ryu_ld2s_buffered_n (long double d, char *dst);
+int go_ryu_ld2s_buffered_n (long double d, gboolean ties_away, char *dst);
 #endif
 
 /* ------------------------------------------------------------------------- */

@@ -789,7 +789,7 @@ typedef struct floating_decimal_64 {
   int32_t exponent;
 } floating_decimal_64;
 
-static inline floating_decimal_64 d2d(const uint64_t ieeeMantissa, const uint32_t ieeeExponent) {
+static inline floating_decimal_64 d2d(const uint64_t ieeeMantissa, const uint32_t ieeeExponent, gboolean ties_away) {
   int32_t e2;
   uint64_t m2;
   if (ieeeExponent == 0) {
@@ -953,7 +953,7 @@ static inline floating_decimal_64 d2d(const uint64_t ieeeMantissa, const uint32_
     printf("%" PRIu64 " %d\n", vr, lastRemovedDigit);
     printf("vr is trailing zeros=%s\n", vrIsTrailingZeros ? "true" : "false");
 #endif
-    if (vrIsTrailingZeros && lastRemovedDigit == 5 && vr % 2 == 0) {
+    if (!ties_away && vrIsTrailingZeros && lastRemovedDigit == 5 && vr % 2 == 0) {
       // Round even if the exact number is .....50..0.
       lastRemovedDigit = 4;
     }
@@ -1152,7 +1152,7 @@ static inline bool d2d_small_int(const uint64_t ieeeMantissa, const uint32_t iee
   return true;
 }
 
-int go_ryu_d2s_buffered_n(double f, char* result) {
+int go_ryu_d2s_buffered_n(double f, gboolean ties_away, char* result) {
   // Step 1: Decode the floating-point number, and unify normalized and subnormal cases.
   const uint64_t bits = double_to_bits(f);
 
@@ -1190,7 +1190,7 @@ int go_ryu_d2s_buffered_n(double f, char* result) {
       ++v.exponent;
     }
   } else {
-    v = d2d(ieeeMantissa, ieeeExponent);
+    v = d2d(ieeeMantissa, ieeeExponent, ties_away);
   }
 
   return to_chars(v, ieeeSign, result);
@@ -1271,12 +1271,12 @@ static struct floating_decimal_128 go_ryu_double_to_fd128(double d);
 
 // According to wikipedia (https://en.wikipedia.org/wiki/Long_double), this likely only works on
 // x86 with specific compilers (clang?). May need an ifdef.
-static struct floating_decimal_128 go_ryu_long_double_to_fd128(long double d);
+static struct floating_decimal_128 go_ryu_long_double_to_fd128(long double d, gboolean ties_away);
 
 // Converts the given binary floating point number to the shortest decimal floating point number
 // that still accurately represents it.
 static struct floating_decimal_128 go_ryu_generic_binary_to_decimal(
-    const __uint128_t bits, const uint32_t mantissaBits, const uint32_t exponentBits, const bool explicitLeadingBit);
+    const __uint128_t bits, const uint32_t mantissaBits, const uint32_t exponentBits, const bool explicitLeadingBit, gboolean ties_away);
 
 // Converts the given decimal floating point number to a string, writing to result, and returning
 // the number characters written. Does not terminate the buffer with a 0. In the worst case, this
@@ -1892,7 +1892,7 @@ static struct floating_decimal_128 go_ryu_double_to_fd128(double d) {
 #define LONG_DOUBLE_MANTISSA_BITS 64
 #define LONG_DOUBLE_EXPONENT_BITS 15
 
-static struct floating_decimal_128 go_ryu_long_double_to_fd128(long double d) {
+static struct floating_decimal_128 go_ryu_long_double_to_fd128(long double d, gboolean ties_away) {
   uint128_t bits = 0;
   memcpy(&bits, &d, sizeof(long double));
 #ifdef RYU_DEBUG
@@ -1902,11 +1902,11 @@ static struct floating_decimal_128 go_ryu_long_double_to_fd128(long double d) {
   // confusing if they aren't 0s.
   bits &= (ONE << 80) - 1;
 #endif
-  return go_ryu_generic_binary_to_decimal(bits, LONG_DOUBLE_MANTISSA_BITS, LONG_DOUBLE_EXPONENT_BITS, true);
+  return go_ryu_generic_binary_to_decimal(bits, LONG_DOUBLE_MANTISSA_BITS, LONG_DOUBLE_EXPONENT_BITS, true, ties_away);
 }
 
 static struct floating_decimal_128 go_ryu_generic_binary_to_decimal(
-    const uint128_t bits, const uint32_t mantissaBits, const uint32_t exponentBits, const bool explicitLeadingBit) {
+    const uint128_t bits, const uint32_t mantissaBits, const uint32_t exponentBits, const bool explicitLeadingBit, gboolean ties_away) {
 #ifdef RYU_DEBUG
   printf("IN=");
   for (int32_t bit = 127; bit >= 0; --bit) {
@@ -2084,7 +2084,7 @@ static struct floating_decimal_128 go_ryu_generic_binary_to_decimal(
   printf("%s %d\n", s(vr), lastRemovedDigit);
   printf("vr is trailing zeros=%s\n", vrIsTrailingZeros ? "true" : "false");
 #endif
-  if (vrIsTrailingZeros && (lastRemovedDigit == 5) && (vr % 2 == 0)) {
+  if (!ties_away && vrIsTrailingZeros && (lastRemovedDigit == 5) && (vr % 2 == 0)) {
     // Round even if the exact numbers is .....50..0.
     lastRemovedDigit = 4;
   }
@@ -2176,8 +2176,8 @@ static int go_ryu_generic_to_chars(const struct floating_decimal_128 v, char* co
 
 
 #ifdef GOFFICE_WITH_LONG_DOUBLE
-int go_ryu_ld2s_buffered_n (long double d, char *dst) {
-  struct floating_decimal_128 fd128 = go_ryu_long_double_to_fd128(d);
+int go_ryu_ld2s_buffered_n (long double d, gboolean ties_away, char *dst) {
+  struct floating_decimal_128 fd128 = go_ryu_long_double_to_fd128(d, ties_away);
   return go_ryu_generic_to_chars(fd128, dst);
 }
 #endif

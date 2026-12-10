@@ -715,13 +715,17 @@ fmt_shortest_unpadded (GString *dst, FloatValueType *d, int fl, int t, FloatType
 	switch (fltyp) {
 	case FP_DOUBLE:
 		g_string_set_size (dst, 53 + oldlen + dec->len);
-		n = go_ryu_d2s_buffered_n ((double)(d->ld), dst->str + oldlen);
+		n = go_ryu_d2s_buffered_n ((double)(d->ld),
+					   (fl & FLAG_TIES_AWAY_0) != 0,
+					   dst->str + oldlen);
 		prec = 17;
 		break;
 #ifdef GOFFICE_WITH_LONG_DOUBLE
 	case FP_LONG_DOUBLE:
 		g_string_set_size (dst, 64 + oldlen + dec->len);
-		n = go_ryu_ld2s_buffered_n (d->ld, dst->str + oldlen);
+		n = go_ryu_ld2s_buffered_n (d->ld,
+					    (fl & FLAG_TIES_AWAY_0) != 0,
+					    dst->str + oldlen);
 		prec = 21;
 		break;
 #endif

@@ -1,3 +1,16 @@
+2026-12-10  Morten Welinder <terra@gnome.org>
+
+	* goffice/math/go-ryu.c (go_ryu_d2s_buffered_n)
+	(go_ryu_ld2s_buffered_n): Take whether exact ties are to be
+	rounded away from zero instead of to even.  Both are only
+	relevant for values whose decimal expansion ends at a lone 5.
+	* goffice/math/go-dtoa.c (fmt_shortest_unpadded): Pass the '^'
+	flag on to ryu.  The recent simplification made shortest
+	representations ignore it and general formatting therefore
+	changed for such values.
+	* tests/test-dtoa.c (test_shortest_flags): Test an exact tie with
+	and without the '^' flag.  (The value is 16.0000152587890625.)
+
 2026-12-09  Morten Welinder <terra@gnome.org>
 
 	* goffice/canvas/goc-group.c (goc_group_distance): Refresh a child's
