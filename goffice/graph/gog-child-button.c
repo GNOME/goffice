@@ -36,8 +36,7 @@ static gboolean	gog_child_button_press_event_cb		(GtkToggleButton *toggle_button
 							 GdkEventButton *event,
 							 GogChildButton *child_button);
 static void 	gog_child_button_popup 			(GogChildButton *child_button,
-							 guint button,
-							 guint32 event_time);
+							 const GdkEvent *event);
 static void 	gog_child_button_popdown		(GogChildButton *child_button);
 static void 	gog_child_button_weak_notify 		(GogChildButton *child_button, GogObject *object);
 static void 	gog_child_button_free_additions 	(GogChildButton *child_button);
@@ -71,6 +70,7 @@ gog_child_button_init (GogChildButton *child_button)
 	child_button->button_handling_in_progress = FALSE;
 
 	child_button->toggle_button = gtk_toggle_button_new_with_label ("gtk-add");
+	gtk_widget_set_name (child_button->toggle_button, "gog-child-button");
 	gtk_button_set_use_stock (GTK_BUTTON (child_button->toggle_button), TRUE);
 	gtk_widget_show (child_button->toggle_button);
 
@@ -255,8 +255,11 @@ gog_child_button_set_object (GogChildButton *child_button, GogObject *gog_object
 
 	gog_child_button_free_additions (child_button);
 	if (child_button->menu != NULL) {
+		/* The menu may still be up; pop it down before it loses
+		 * its owner.  */
+		gog_child_button_popdown (child_button);
 		g_object_unref (child_button->menu);
-		child_button->menu =NULL;
+		child_button->menu = NULL;
 	}
 	if (child_button->object != NULL) {
 		g_object_weak_unref (G_OBJECT (child_button->object),
@@ -272,7 +275,7 @@ gog_child_button_set_object (GogChildButton *child_button, GogObject *gog_object
 }
 
 static void
-gog_child_button_popup (GogChildButton *child_button, G_GNUC_UNUSED guint button, G_GNUC_UNUSED guint32 event_time)
+gog_child_button_popup (GogChildButton *child_button, const GdkEvent *event)
 {
 	if (!gtk_widget_get_realized (GTK_WIDGET (child_button)))
 		return;
@@ -288,7 +291,7 @@ gog_child_button_popup (GogChildButton *child_button, G_GNUC_UNUSED guint button
 				  GTK_WIDGET (child_button),
 				  GDK_GRAVITY_SOUTH_WEST,
 				  GDK_GRAVITY_NORTH_WEST,
-				  NULL);
+				  event);
 }
 static void
 gog_child_button_popdown (GogChildButton *child_button)
@@ -533,7 +536,7 @@ gog_child_button_toggled_cb (GtkToggleButton *toggle_button,
 	if (gtk_toggle_button_get_active (toggle_button) &&
 	    !child_button->button_handling_in_progress) {
 		ensure_menu (child_button);
-		gog_child_button_popup (child_button, 0, 0);
+		gog_child_button_popup (child_button, NULL);
 	}
 
 	return FALSE;
@@ -548,7 +551,7 @@ gog_child_button_press_event_cb (G_GNUC_UNUSED GtkToggleButton *toggle_button,
 
 	ensure_menu (child_button);
 
-	gog_child_button_popup (child_button, event->button, event->time);
+	gog_child_button_popup (child_button, (const GdkEvent *) event);
 
 	return FALSE;
 }

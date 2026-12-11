@@ -1,3 +1,17 @@
+2026-12-11  Morten Welinder <terra@gnome.org>
+
+	* goffice/graph/gog-child-button.c (gog_child_button_init): Name
+	the add button so that gui tests can click it.
+	(gog_child_button_popup): Take the event that triggered the popup
+	instead of the unused button and time, and pass it on to
+	gtk_menu_popup_at_widget.  Without a trigger event GTK warns and
+	the menu cannot be popped down afterwards.
+	(gog_child_button_set_object): Pop the menu down before dropping
+	the reference to it.  Adding an object reselects the property
+	tree and used to drop the menu while it was still up.
+	* goffice/graph/gog-guru.c (graph_guru_init_format_page): Name the
+	object property tree so that gui tests can select entries.
+
 2026-12-10  Morten Welinder <terra@gnome.org>
 
 	* goffice/math/go-ryu.c (go_ryu_d2s_buffered_n)

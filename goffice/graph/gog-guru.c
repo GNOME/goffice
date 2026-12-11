@@ -1049,6 +1049,7 @@ graph_guru_init_format_page (GraphGuruState *s)
 				    G_TYPE_STRING, G_TYPE_POINTER);
 	s->prop_view = GTK_TREE_VIEW (gtk_tree_view_new_with_model
 				      (GTK_TREE_MODEL (s->prop_model)));
+	gtk_widget_set_name (GTK_WIDGET (s->prop_view), "graph-guru-tree");
 	g_object_unref (s->prop_model);
 	s->prop_selection = gtk_tree_view_get_selection (s->prop_view);
 	gtk_tree_selection_set_mode (s->prop_selection, GTK_SELECTION_BROWSE);
