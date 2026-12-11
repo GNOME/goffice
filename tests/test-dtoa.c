@@ -1404,6 +1404,179 @@ test_shortest_fnotation_random (void)
 	g_rand_free (grand);
 }
 
+// ---------------------------------------------------------------------
+// Exact ties in the shortest representation.  A tie happens when the exact
+// binary value has one digit more than the shortest representation and that
+// digit is a 5.  The oracle uses printf, which is exact, to detect that and
+// go_strtod to see which of the two neighbours read back as the number.
+
+// Reduce "d.ddd0000e+XX" to its significant digits and exponent.
+static int
+split_enotation (const char *s, char *digits)
+{
+	int n = 0;
+	if (*s == '-')
+		s++;
+	for (; *s != 'e'; s++)
+		if (g_ascii_isdigit (*s))
+			digits[n++] = *s;
+	while (n > 1 && digits[n - 1] == '0')
+		n--;
+	digits[n] = 0;
+	return atoi (s + 1);
+}
+
+// The first len digits of xd, plus one unit in the last place if up, in
+// the form go_dtoa uses for e-notation
+static char *
+neighbour (gboolean neg, const char *xd, int e, int len, gboolean up)
+{
+	char d[100];
+	int i = len - 1;
+
+	memcpy (d, xd, len);
+	d[len] = 0;
+	if (up) {
+		while (i >= 0 && d[i] == '9')
+			d[i--] = '0';
+		if (i >= 0)
+			d[i]++;
+		else {
+			strcpy (d, "1");
+			e++;
+		}
+	}
+	for (i = strlen (d) - 1; i > 0 && d[i] == '0'; i--)
+		d[i] = 0;
+
+	return g_strdup_printf ("%s%c%s%se%+03d", neg ? "-" : "",
+				d[0], d[1] ? "." : "", d + 1, e);
+}
+
+static gboolean
+reads_back (const char *s, long double d, gboolean is_ld)
+{
+#ifdef GOFFICE_WITH_LONG_DOUBLE
+	if (is_ld)
+		return go_strtold (s, NULL) == d;
+#endif
+	return go_strtod (s, NULL) == (double)d;
+}
+
+// Returns TRUE if d was an exact tie between two valid candidates
+static gboolean
+test_shortest_tie_one (long double d, gboolean is_ld)
+{
+	GString *even = g_string_new (NULL);
+	GString *away = g_string_new (NULL);
+	char exact[100], xd[100];
+	int xe, nx;
+	gboolean tie = FALSE;
+
+	if (is_ld) {
+#ifdef GOFFICE_WITH_LONG_DOUBLE
+		go_dtoa (even, ",!Le", d);
+		go_dtoa (away, ",!^Le", d);
+		snprintf (exact, sizeof exact, "%.60Le", d);
+#else
+		abort ();
+#endif
+	} else {
+		go_dtoa (even, ",!e", (double)d);
+		go_dtoa (away, ",!^e", (double)d);
+		snprintf (exact, sizeof exact, "%.60e", (double)d);
+	}
+	xe = split_enotation (exact, xd);
+	nx = strlen (xd);
+
+	// A tie needs a final 5 and a shortest length of nx-1 digits,
+	// that is, nothing with nx-2 digits may read back.  (Longer
+	// expansions than 30 digits cannot be ties.)
+	if (nx >= 3 && nx <= 30 && xd[nx - 1] == '5') {
+		char *s[4];
+		for (int i = 0; i < 4; i++)
+			s[i] = neighbour (d < 0, xd, xe,
+					  nx - (i < 2 ? 1 : 2), i & 1);
+
+		if (reads_back (s[0], d, is_ld) &&
+		    reads_back (s[1], d, is_ld) &&
+		    !reads_back (s[2], d, is_ld) &&
+		    !reads_back (s[3], d, is_ld)) {
+			// '^' goes away from zero; otherwise to even
+			const char *seven = s[(xd[nx - 2] - '0') & 1];
+			tie = TRUE;
+			if (!g_str_equal (away->str, s[1]) ||
+			    !g_str_equal (even->str, seven)) {
+				g_printerr ("Tie failure for %s: got \"%s\" and "
+					    "\"%s\", expected \"%s\" and \"%s\"\n",
+					    exact, even->str, away->str,
+					    seven, s[1]);
+				fail++;
+			}
+		}
+		for (int i = 0; i < 4; i++)
+			g_free (s[i]);
+	}
+
+	// Without a tie '^' must make no difference
+	if (!tie && !g_str_equal (even->str, away->str)) {
+		g_printerr ("'^' changed non-tie %s: \"%s\" vs \"%s\"\n",
+			    exact, even->str, away->str);
+		fail++;
+	}
+
+	g_string_free (even, TRUE);
+	g_string_free (away, TRUE);
+	return tie;
+}
+
+static void
+test_shortest_ties (void)
+{
+	GRand *grand = g_rand_new_with_seed (42);
+	int ties = 0;
+
+	// Last kept digit even, so the modes differ
+	test1d ("!g", -16.0000152587890625, "-16.000015258789062");
+	test1d ("!^g", -16.0000152587890625, "-16.000015258789063");
+	test1d ("!f", 16.0000152587890625, "16.000015258789062");
+	test1d ("!^f", 16.0000152587890625, "16.000015258789063");
+	test1d ("!e", 16.0000152587890625, "1.6000015258789062e+01");
+	test1d ("!^e", 16.0000152587890625, "1.6000015258789063e+01");
+	// Last kept digit odd: both go up
+	test1d ("!g", 16.0000457763671875, "16.000045776367188");
+	test1d ("!^g", 16.0000457763671875, "16.000045776367188");
+#ifdef GOFFICE_WITH_LONG_DOUBLE
+	// 16 + 2^-19 = 16.0000019073486328125
+	test1ld ("!Lg", 16.0000019073486328125L, "16.000001907348632812");
+	test1ld ("!^Lg", 16.0000019073486328125L, "16.000001907348632813");
+#endif
+
+	for (int i = 0; i < 200000; i++) {
+		guint64 m = ((guint64)g_rand_int (grand) << 32) | g_rand_int (grand);
+		int shift = g_rand_int_range (grand, 0, 12);
+		int p = g_rand_int_range (grand, -30, 12);
+		double d = ldexp ((double)((m >> (11 + shift)) | 1), p);
+
+		ties += test_shortest_tie_one (i & 1 ? -d : d, FALSE);
+#ifdef GOFFICE_WITH_LONG_DOUBLE
+		if (long_double_is_real ()) {
+			long double ld = ldexpl ((long double)((m >> shift) | 1), p);
+			ties += test_shortest_tie_one (i & 1 ? -ld : ld, TRUE);
+		}
+#endif
+	}
+
+	// Make sure the sweep is not vacuous
+	if (ties < 100) {
+		g_printerr ("Only %d ties tested\n", ties);
+		fail++;
+	}
+
+	g_rand_free (grand);
+}
+
+
 int
 main (void)
 {
@@ -1424,6 +1597,7 @@ main (void)
 #endif
 	test_hex ();
 	test_shortest_flags ();
+	test_shortest_ties ();
 	test_star ();
 	test_bad_formats ();
 	test_shortest_fnotation_exact ();
