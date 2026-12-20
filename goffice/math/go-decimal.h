@@ -59,6 +59,7 @@ _Decimal64 expD (_Decimal64 x);
 _Decimal64 expm1D (_Decimal64 x);
 _Decimal64 fabsD (_Decimal64 x);
 _Decimal64 floorD (_Decimal64 x);
+_Decimal64 fmaD (_Decimal64 x, _Decimal64 y, _Decimal64 z);
 _Decimal64 frexpD (_Decimal64 x, int *e);
 _Decimal64 fmodD (_Decimal64 x, _Decimal64 y);
 _Decimal64 hypotD (_Decimal64 x, _Decimal64 y);
@@ -90,6 +91,7 @@ _Decimal64 ynD (int n, _Decimal64 x);
 int isfiniteD (_Decimal64 x);
 int isnanD (_Decimal64 x);
 int signbitD (_Decimal64 x);
+int samequantumD (_Decimal64 x, _Decimal64 y);
 
 _Decimal64 strtoDd (const char *s, char **end);
 

@@ -308,6 +308,27 @@ mk (uint64_t m, int e, int neg)
 	return neg ? -x : x;
 }
 
+// A zero with quantum exponent q, i.e., the member of the cohort of zero that
+// has exponent q.  Requires -398 <= q <= 369.  Zero (0.dd) has exponent 0 and
+// scalbnD adds to the exponent (IEEE 754-2008, 5.3.3).  The sign is
+// negated afterwards, which keeps the exponent.  test_samequantum checks
+// that this is right independently of scalbnD.
+static _Decimal64
+build_0 (int q, int neg)
+{
+	_Decimal64 z = scalbnD (0.dd, q);
+
+	return neg ? -z : z;
+}
+
+// Same value (including the sign of zero) and the same quantum exponent,
+// which together mean the same representation.
+static int
+same_rep (_Decimal64 a, _Decimal64 b)
+{
+	return decimal_eq (a, b) && samequantumD (a, b);
+}
+
 static int
 test_eq (_Decimal64 a, _Decimal64 b)
 {
@@ -658,6 +679,131 @@ test_log (const char *name, int base, const Corpus *corpus)
 }
 
 static void
+test_samequantum (void)
+{
+	// Mostly from the "samequantum" tests of the General Decimal
+	// Arithmetic test suite, and the examples of ISO/IEC TS 18661-2.
+	static const struct { const char *x, *y; int want; } t[] = {
+		{ "1.23", "0.01", 1 },
+		{ "1.234", "0.01", 0 },
+		{ "1.000", "1.00", 0 },
+		{ "1", "1.0", 0 },
+		{ "1", "10e-1", 0 },
+		{ "1e0", "1e0", 1 },
+		{ "10", "1e1", 0 },
+		{ "7", "-7", 1 },
+		{ "7e3", "-7e3", 1 },
+		{ "7e3", "7", 0 },
+		{ "7e-3", "7", 0 },
+		{ "7e-3", "-7e-3", 1 },
+		{ "-7", "7e3", 0 },
+		// Different values, same quantum exponent
+		{ "123e5", "7e5", 1 },
+		{ "9999999999999999e-3", "1e-3", 1 },
+		// The extremes
+		{ "1e-398", "9999999999999999e-398", 1 },
+		{ "1e369", "9999999999999999e369", 1 },
+		{ "1e-398", "1e369", 0 },
+		{ "1e-397", "1e-398", 0 },
+		{ "1e368", "1e369", 0 },
+		// Finite and special
+		{ "inf", "inf", 1 },
+		{ "inf", "-inf", 1 },
+		{ "-inf", "-inf", 1 },
+		{ "inf", "nan", 0 },
+		{ "nan", "nan", 1 },
+		{ "-nan", "nan", 1 },
+		{ "nan", "-7e3", 0 },
+		{ "nan", "7", 0 },
+		{ "inf", "-7e3", 0 },
+		{ "inf", "7", 0 },
+		{ "-inf", "7e-3", 0 },
+	};
+	_Decimal64 snan = __builtin_nansd64 ("");
+
+	start_section ("samequantumD");
+
+	for (unsigned i = 0; i < G_N_ELEMENTS (t); i++) {
+		_Decimal64 x = strtoDd (t[i].x, NULL);
+		_Decimal64 y = strtoDd (t[i].y, NULL);
+		int got = !!samequantumD (x, y);
+		int got_rev = !!samequantumD (y, x);
+
+		test_true (got == t[i].want && got_rev == t[i].want,
+			   "samequantumD (%s, %s) = %d, reversed %d, expected %d",
+			   t[i].x, t[i].y, got, got_rev, t[i].want);
+	}
+
+	// First check build_0, which the rest of the tests use for zeros.  Its
+	// exponent must be the one asked for, which we find out by comparing
+	// with a non-zero number, as strtoDd keeps the exponent of those.
+	for (int q = -398; q <= 369; q++) {
+		char buf[32];
+		_Decimal64 ref;
+
+		g_snprintf (buf, sizeof (buf), "1e%d", q);
+		ref = strtoDd (buf, NULL);
+		for (int neg = 0; neg < 2; neg++) {
+			_Decimal64 z = build_0 (q, neg);
+
+			test_true (z == 0 && !!signbitD (z) == neg && samequantumD (z, ref),
+				   "build_0 (%d, %d) is not a %czero with that exponent",
+				   q, neg, neg ? '-' : '+');
+		}
+	}
+
+	// Zeros have quantum exponents too.  Sign is irrelevant.
+	for (int q1 = -398; q1 <= 369; q1 += 37)
+		for (int q2 = -398; q2 <= 369; q2 += 41)
+			for (int n = 0; n < 4; n++) {
+				_Decimal64 x = build_0 (q1, n & 1);
+				_Decimal64 y = build_0 (q2, n >> 1);
+
+				test_true (!!samequantumD (x, y) == (q1 == q2),
+					   "samequantumD (zero with exponent %d, zero with exponent %d)", q1, q2);
+			}
+
+	// ... which can be the same as that of a non-zero number
+	test_true (samequantumD (build_0 (-3, 0), strtoDd ("1234e-3", NULL)), "0e-3 and 1234e-3");
+	test_true (samequantumD (build_0 (5, 1), strtoDd ("-9e5", NULL)), "-0e5 and -9e5");
+	test_true (!samequantumD (build_0 (5, 0), strtoDd ("9e4", NULL)), "0e5 and 9e4");
+
+	// Signalling NaNs are NaNs
+	test_true (samequantumD (snan, snan), "sNaN, sNaN");
+	test_true (samequantumD (snan, (_Decimal64)NAN), "sNaN, NaN");
+	test_true (!samequantumD (snan, (_Decimal64)INFINITY), "sNaN, inf");
+	test_true (!samequantumD (snan, 1.dd), "sNaN, 1");
+
+	// Same value does not mean same quantum exponent, and the same quantum
+	// exponent does not mean the same value.  Values built by scaling an
+	// integer, which has exponent 0.
+	for (int i = 0; i < 5000; i++) {
+		int e = rng_range (-390, 360);
+		uint64_t m = rng_mant ();
+		_Decimal64 x = scalbnD ((_Decimal64)m, e);
+		_Decimal64 y = scalbnD ((_Decimal64)rng_mant (), e);
+		_Decimal64 z = scalbnD ((_Decimal64)m, e + 1);
+		_Decimal64 w = scalbnD ((_Decimal64)m, e - 1);
+
+		test_true (samequantumD (x, y), "same exponent %d", e);
+		test_true (samequantumD (x, -y), "same exponent %d, sign", e);
+		test_true (!samequantumD (x, z), "exponents %d and %d", e, e + 1);
+		test_true (!samequantumD (x, w), "exponents %d and %d", e, e - 1);
+		// A value with a different exponent that is numerically the
+		// same, when there is room for it
+		if (m <= 999999999999999 && e > -398) {
+			_Decimal64 v = scalbnD ((_Decimal64)(m * 10), e - 1);
+
+			test_true (v == x && !samequantumD (x, v),
+				   "%llu e%d and %llu e%d", (unsigned long long)m, e,
+				   (unsigned long long)m * 10, e - 1);
+		}
+	}
+
+	end_section ();
+}
+
+static void
 test_scalbn (void)
 {
 	_Decimal64 x;
@@ -703,6 +849,99 @@ test_scalbn (void)
 		test_eq (powD (10.dd, i), x);
 		x *= 10;
 	}
+
+	// IEEE 754-2008, 5.3.3: the preferred exponent of scaleB (x, N) is
+	// Q(x) + N.  That holds for zero too, which has a representation for
+	// every exponent.  The values are equal, so compare the quantum
+	// exponents too.
+	{
+		static const int qs[] = { -398, -300, -1, 0, 1, 100, 369 };
+		static const int ns[] = { 0, 1, -1, 10, -10, 100, -100, 700, -700, 5000, -5000,
+					  G_MAXINT, G_MININT };
+
+		for (unsigned i = 0; i < G_N_ELEMENTS (qs); i++) {
+			for (unsigned j = 0; j < G_N_ELEMENTS (ns); j++) {
+				for (int neg = 0; neg < 2; neg++) {
+					int q = qs[i], n = ns[j];
+					_Decimal64 x = build_0 (q, neg);
+					_Decimal64 got = scalbnD (x, n);
+					long long sum = (long long)q + n;
+					int want_q = CLAMP (sum, -398, 369);
+					_Decimal64 want = build_0 (want_q, neg);
+
+					test_true (same_rep (got, want),
+						   "scalbnD (%czero with exponent %d, %d), expected zero with exponent %d",
+						   neg ? '-' : '+', q, n, want_q);
+				}
+			}
+		}
+	}
+
+	// ... and for a non-zero number the coefficient is kept as long as
+	// the exponent stays in range.  strtoDd keeps the representation.
+	{
+		static const struct { const char *x; int n; const char *want; } t[] = {
+			{ "123e0", 5, "123e5" },
+			{ "123e0", -5, "123e-5" },
+			{ "1230e0", -1, "1230e-1" },
+			{ "1.00", 3, "100e1" },
+			{ "-7e-100", 50, "-7e-50" },
+			{ "123e-398", 0, "123e-398" },
+			{ "123e369", 0, "123e369" },
+			// Too large an exponent is compensated for by zeros in the coefficient
+			{ "123e369", 1, "1230e369" },
+			{ "123e0", 369, "123e369" },
+			{ "123e0", 370, "1230e369" },
+			{ "123e0", 382, "1230000000000000e369" },
+			{ "-123e0", 382, "-1230000000000000e369" },
+			// ... until it doesn't fit: 1.23e385 > 9.999999999999999e384
+			{ "123e0", 383, "inf" },
+			{ "-123e0", 383, "-inf" },
+			{ "1e0", 384, "1000000000000000e369" },
+			// ... and too small makes it subnormal: digits are lost
+			{ "1234e-398", -1, "123e-398" },
+			{ "1234e-398", -2, "12e-398" },
+			{ "1234e-397", -1, "1234e-398" },
+			{ "9999999999999999e-398", -15, "10e-398" },
+		};
+
+		for (unsigned i = 0; i < G_N_ELEMENTS (t); i++) {
+			_Decimal64 x = strtoDd (t[i].x, NULL);
+			_Decimal64 got = scalbnD (x, t[i].n);
+			_Decimal64 want = strtoDd (t[i].want, NULL);
+
+			test_true (same_rep (got, want),
+				   "scalbnD (%s, %d) = %.16Dg, expected %s (same exponent: %d)",
+				   t[i].x, t[i].n, got, t[i].want, samequantumD (got, want));
+		}
+	}
+
+	// Underflow to zero gives the zero with the smallest exponent
+	for (int neg = 0; neg < 2; neg++) {
+		_Decimal64 x = neg ? -1e384dd : 1e384dd;
+		_Decimal64 y = neg ? -1e-398dd : 1e-398dd;
+		_Decimal64 z;
+
+		z = scalbnD (x, -398 - 384 - 1);
+		test_true (same_rep (z, build_0 (-398, neg)),
+			   "scalbnD (%.16Dg, ...) is not zero with exponent -398", x);
+		z = scalbnD (x, G_MININT);
+		test_true (same_rep (z, build_0 (-398, neg)),
+			   "scalbnD (%.16Dg, G_MININT) is not zero with exponent -398", x);
+		z = scalbnD (y, -1);
+		test_true (same_rep (z, build_0 (-398, neg)),
+			   "scalbnD (%.16Dg, -1) is not zero with exponent -398", y);
+	}
+
+	// Scaling by zero gives back the argument, whatever it is
+	for (int q = -398; q <= 369; q += 17)
+		for (int neg = 0; neg < 2; neg++) {
+			_Decimal64 x = build_0 (q, neg);
+			_Decimal64 y = scalbnD (x, 0);
+
+			test_true (same_rep (x, y),
+				   "scalbnD (zero with exponent %d, 0) changed it", q);
+		}
 
 	end_section ();
 }
@@ -1155,6 +1394,50 @@ test_quad_exp_pow (void)
 static void
 test_strto (void)
 {
+	// strtoDd keeps the representation: coefficient and exponent are those
+	// of the text (IEEE 754-2008, 5.12.2; the examples are from WG14 N1215),
+	// including for zeros, the sign of which is also kept.  The reference
+	// values are decimal literals, which the compiler gives the same
+	// quantum.
+	{
+#define REP(x) { #x, x##dd }
+		static const struct { const char *s; _Decimal64 want; } t[] = {
+			// Integers are not floating constants without a "."
+			{ "0", 0.dd }, { "-0", -0.dd }, { "123", 123.dd }, { "-123", -123.dd },
+			{ "000123", 123.dd }, { "12345678901234567890", 12345678901234567890.dd },
+			REP (0.00), REP (-0.00), REP (0E+7), REP (-0E-7),
+			REP (0e369), REP (-0e-398), REP (0.000000000000000000000000),
+			REP (1.23E3), REP (12.3E+7), REP (12.0),
+			REP (0.00123), REP (-1.23E-12), REP (1234.5E-4), REP (1.00),
+			REP (1E369), REP (1E-398), REP (123E-398),
+			REP (9999999999999999E369),
+		};
+#undef REP
+
+		// The test must not pass trivially
+		test_true (!samequantumD (0.00dd, 0.0dd) && !samequantumD (1.00dd, 1.0dd),
+			   "the compiler does not preserve quantum of literals");
+
+		for (unsigned i = 0; i < G_N_ELEMENTS (t); i++) {
+			_Decimal64 got = strtoDd (t[i].s, NULL);
+
+			test_true (same_rep (got, t[i].want),
+				   "strtoDd (\"%s\") has the wrong value, sign, or exponent (value %.16Dg, expected %.16Dg, same quantum: %d)",
+				   t[i].s, got, t[i].want, samequantumD (got, t[i].want));
+		}
+	}
+
+	// Out of range exponents are clamped: padding the coefficient if that
+	// is possible, otherwise losing digits.  Zero keeps the clamped exponent.
+	test_true (same_rep (strtoDd ("0e500", NULL), build_0 (369, 0)), "0e500");
+	test_true (same_rep (strtoDd ("-0e500", NULL), build_0 (369, 1)), "-0e500");
+	test_true (same_rep (strtoDd ("0e-500", NULL), build_0 (-398, 0)), "0e-500");
+	test_true (same_rep (strtoDd ("-0e-500", NULL), build_0 (-398, 1)), "-0e-500");
+	test_true (same_rep (strtoDd ("1234e-402", NULL), build_0 (-398, 0)), "1234e-402");
+	test_true (same_rep (strtoDd ("-1234e-402", NULL), build_0 (-398, 1)), "-1234e-402");
+	test_true (same_rep (strtoDd ("0e99999999999999999999", NULL), build_0 (369, 0)), "huge exponent");
+	test_true (same_rep (strtoDd ("-0e-99999999999999999999", NULL), build_0 (-398, 1)), "huge negative exponent");
+
 	start_section ("strto");
 
 	// Check that rounding applies where needed for denormals
@@ -1975,6 +2258,1286 @@ test_fmod_exact (void)
 	EQ (fmodD (1e30dd, 1e15dd + 1), 1.dd);       // 10^15 == -1 (mod 10^15+1)
 	EQ (fmodD (123456789.123456dd, 0.001dd), 0.000456dd);
 	EQ (fmodD (1234567890123456.dd, 1000.dd), 456.dd);
+
+	end_section ();
+}
+
+// Random finite value with the given exponent range for the 16-digit
+// integer mantissa.  Built from a string to cover the full exponent range.
+static _Decimal64
+fma_rnd (int elo, int ehi)
+{
+	char *s = g_strdup_printf ("%s%llue%d",
+				   (rng () & 1) ? "-" : "",
+				   (unsigned long long)rng_mant (),
+				   rng_range (elo, ehi));
+	_Decimal64 r = strtoDd (s, NULL);
+	g_free (s);
+	return r;
+}
+
+// Construct (-1)^neg * m * 10^e with exactly that coefficient and exponent
+// (strtoDd and literals may pick another representation of the same value).
+// Scaling an integer-valued number, which has exponent 0, by 10^e moves the
+// exponent without touching the coefficient (IEEE 754-2008, 5.3.3).
+// Needs m <= 9999999999999999 and -398 <= e <= 369.
+static _Decimal64
+fma_cq (uint64_t m, int e, int neg)
+{
+	_Decimal64 r = scalbnD ((_Decimal64)m, e);
+
+	return neg ? -r : r;
+}
+
+// Same value and quantum exponent (except for zero, which fmaD always returns
+// with exponent 0)
+static gboolean
+fma_same (_Decimal64 a, _Decimal64 b)
+{
+	if (!decimal_eq (a, b))
+		return FALSE;
+	if (a == 0)
+		return TRUE;
+	return samequantumD (a, b);
+}
+
+static void
+test_fma (void)
+{
+	// Generated by genfma.py.  Reference values from Python's
+	// decimal.Context.fma with
+	// Context(prec=16, rounding=ROUND_HALF_EVEN, Emin=-383, Emax=384,
+	// clamp=1) -- i.e., IEEE decimal64 with a single rounding.  The inputs
+	// cover wide and narrow exponent gaps, near-cancellation, exact ties,
+	// denormals, overflow and overflow that is cancelled by the addend.
+	static const _Decimal64 vec[][4] = {
+	{ 5e-11dd, -874335299320811e-59dd, 4723706106441796e-37dd, 4723706106441796e-37dd },
+	{ -1000000000000000e44dd, -7032951714e8dd, 28077279201e14dd, 7032951714000000e61dd },
+	{ 4537308653336e-42dd, 925231209400e58dd, 68172e-19dd, 4198059572747153e25dd },
+	{ 3795e14dd, 795378928e-58dd, -999999999999999e-49dd, 3008463031760000e-47dd },
+	{ 473360271139157e-43dd, 43966076289e-13dd, -4999999999999999e-18dd, -4999999999999999e-18dd },
+	{ -1905e59dd, 1e14dd, -2252e98dd, -2252000000000000e86dd },
+	{ 6793192e45dd, -2e43dd, 2018213608446e100dd, 2018213608446000e97dd },
+	{ -93630680736e28dd, -5000000000000001e-49dd, -4376e-11dd, 4681534036799563e-10dd },
+	{ -293155140066399e-17dd, 1e-23dd, 801548435262118e-21dd, 8015484352621180e-22dd },
+	{ -1932988538e-2dd, 8171407603608e50dd, 88591e35dd, -1579523723710031e55dd },
+	{ -858971e16dd, 7203e34dd, 9999999999999998e14dd, -6187168113000000e44dd },
+	{ 5000000000000000e10dd, -78584958982e55dd, 563607e100dd, 5636069999999961e90dd },
+	{ 9999999999999999e-42dd, 54963448562e45dd, -6351121e10dd, 5496344856199364e14dd },
+	{ 1000000000000000e39dd, -7e2dd, 4647510827e4dd, -7000000000000000e41dd },
+	{ -61006845962e8dd, 909197e57dd, -238092152e34dd, -5546724132811251e66dd },
+	{ 598e-39dd, 32151160689e-37dd, -50e-79dd, 1922639409202195e-78dd },
+	{ -627316915011477e54dd, 66004139364e-22dd, 72328954e10dd, -4140551308381207e42dd },
+	{ -65792455184070e53dd, -25089019e-11dd, -2808508212831996e54dd, -2808506562163838e54dd },
+	{ 29327196798282e1dd, -136304063e59dd, -9e86dd, -9000039974160800e71dd },
+	{ 1666871137130084e-23dd, 33268541579813e33dd, 1e-9dd, 5545437173380238e23dd },
+	{ 5000000000000000e-11dd, -99521353150e-35dd, 94282613478371e-63dd, -4976067657500000e-35dd },
+	{ 1846396485229e46dd, -803408452e28dd, -5000000000000001e64dd, -1483410541976072e80dd },
+	{ -9999999999999999e18dd, -222914537e56dd, 161200846345382e58dd, 2229145370000000e83dd },
+	{ -406187e29dd, -954464820595e-2dd, -968e42dd, -5803087979169787e29dd },
+	{ -66580544e-20dd, -2840e-37dd, -95e-82dd, 1890887449600000e-61dd },
+	{ -15e50dd, -7705e19dd, -9e52dd, 1155750000000000e59dd },
+	{ -90222083e32dd, 95981765e44dd, -590e67dd, -8659674768316495e76dd },
+	{ 169701e12dd, -1845702933906e-57dd, 9e-6dd, 9000000000000000e-21dd },
+	{ 350912291032256e-35dd, 9999999999999999e59dd, -676e-7dd, 3509122910322560e39dd },
+	{ 32683532444520e40dd, -5e46dd, -2418e46dd, -1634176622226000e85dd },
+	{ -669930e-8dd, 999999999999999e39dd, -1e26dd, -6699299999999993e36dd },
+	{ -961e5dd, -11037386096708e22dd, -50e51dd, -4999999998939307e37dd },
+	{ -1000000000000001e-20dd, 3923067316465e0dd, -9e-8dd, -3923067316465013e-8dd },
+	{ -3580289e29dd, 99e-29dd, -9266e18dd, -9266000000000354e6dd },
+	{ -95e-27dd, 58145760e46dd, -54e-5dd, -5523847200000000e13dd },
+	{ 9e26dd, -860919424374e42dd, -836e100dd, -8360000000000000e87dd },
+	{ 77e42dd, 127615573586997e-59dd, 5608810311725e2dd, 5608810311725001e-1dd },
+	{ 621946335e58dd, 2957061634097e53dd, -90714493411e126dd, -9071265427735430e121dd },
+	{ 1000000000000001e-49dd, 5000000000000001e13dd, 9703830449573e2dd, 9703830449573000e-1dd },
+	{ -58026129290913e3dd, 488194721e-43dd, 8656991345106791e-39dd, -2832796342997375e-33dd },
+	{ 254411988e8dd, -94180389143889e4dd, -4999999999999999e-21dd, -2396062003271042e19dd },
+	{ 63807672577e29dd, 8817e-41dd, -9086317252e-45dd, 5625922491114090e-13dd },
+	{ -581594622e22dd, 10e8dd, 780572e51dd, 7805720000000000e41dd },
+	{ 5e41dd, -5805e30dd, 99e40dd, -2902500000000000e60dd },
+	{ -691656420e-10dd, 5e-60dd, -90e-53dd, -9000000003458282e-67dd },
+	{ 62495771542e-58dd, -57607905794e22dd, -10e-62dd, -3600250519514882e-30dd },
+	{ -9999999999999999e-43dd, 1000000000000001e-21dd, -5000000000000001e-46dd, -5010000000000001e-46dd },
+	{ -1475261383210609e-40dd, -5000000000000001e55dd, 23957868e-21dd, 7376306916053046e30dd },
+	{ 9704e-21dd, -559862136e49dd, -35558674e39dd, -3555872832902168e31dd },
+	{ 6144e-25dd, -5000000000000001e26dd, 8145444864227e-5dd, -3071999999999186e5dd },
+	{ -9488965903155610e-47dd, 99e-30dd, 8174e-57dd, 8173990605923756e-69dd },
+	{ 23075e23dd, -605253519102984e-28dd, -90659530616942e-1dd, -1487282025947078e-1dd },
+	{ 13e-39dd, -713792011940793e-57dd, 903e-99dd, -9279296155230308e-96dd },
+	{ 31535e-1dd, 91796864600988e53dd, -42e48dd, 2894814125192157e55dd },
+	{ 934026052638e-3dd, -1197933927e-57dd, 5056849589515e-70dd, -1118901497156948e-54dd },
+	{ 61339109194872e57dd, -2289e60dd, 1000000000000000e83dd, -1404052209470620e119dd },
+	{ -20457638447e39dd, -4390e57dd, 980647559291759e128dd, 9806475592917590e127dd },
+	{ -6905136208705e52dd, 59671925123428e22dd, -9e85dd, -4120427708129172e85dd },
+	{ -1000000000000000e-49dd, -15e-13dd, -7457609882913e-42dd, -7457609882913000e-45dd },
+	{ 4328982045e34dd, -67794219220e30dd, -4180e66dd, -2934799577581743e69dd },
+	{ 18108156964137e-32dd, -8e6dd, -389452e-2dd, -3894520000000001e-12dd },
+	{ 5898086879290534e2dd, 759431310e-33dd, -4348730e-12dd, -3900810815476658e-21dd },
+	{ -1870783552075026e-36dd, 3013077e38dd, -11745114894e14dd, -1738192978673556e9dd },
+	{ -3553369e27dd, -4999999999999999e25dd, -15e20dd, 1776684500000000e59dd },
+	{ -9291e45dd, 934958838462643e15dd, -6812131e56dd, -8686702568156417e63dd },
+	{ -1313211e55dd, 10e13dd, -26851419395e76dd, -2685141939513132e71dd },
+	{ 6424877404575e19dd, -9912849330016e-33dd, 9999999999999999e-13dd, -6368884157537623e-4dd },
+	{ 1000000000000001e3dd, 99e20dd, 625110983730881e-7dd, 9900000000000010e24dd },
+	{ -824128811608286e-20dd, 9999999999999999e-47dd, 52965929676005e-35dd, 5296592967600492e-37dd },
+	{ 5e-36dd, 82983e35dd, -90386e19dd, -9038600000000000e8dd },
+	{ -480e33dd, 51156942100e-59dd, -5788616083805840e-61dd, -2455533220800000e-28dd },
+	{ -90298552e23dd, -145e-56dd, -1000000000000001e-71dd, 1309329004000000e-38dd },
+	{ 9999999999999998e33dd, -9895405245e-20dd, -666351e-3dd, -9895405244999998e23dd },
+	{ 2e15dd, -253097298360e50dd, -6252659827e52dd, -5061945967200006e61dd },
+	{ -454593704997294e-39dd, -15e-33dd, -1462389861289e-99dd, 6818905574959410e-72dd },
+	{ 564955931e-12dd, 50e-37dd, -61241617989155e-43dd, -6124161796090720e-45dd },
+	{ -2612128327925e-4dd, 3975e39dd, 4218071943502067e0dd, -1038321010350187e36dd },
+	{ -9999999999999998e-21dd, -4104190366e-10dd, -147020413e-8dd, -1470200025809634e-15dd },
+	{ 1e-35dd, 5000000000000001e7dd, 95e8dd, 9500000000000000e-6dd },
+	{ -3259099242627184e-1dd, 1e-46dd, -1000000000000000e-31dd, -1000000000000000e-31dd },
+	{ 372478114e58dd, 9999999999999999e-26dd, 265178772724e49dd, 2652160205354000e45dd },
+	{ 5311e-49dd, -32787003258e13dd, 2421974675662e-12dd, 2421974675662000e-15dd },
+	{ 77e-4dd, 7e-52dd, 9706011267821040e-36dd, 9706011267821040e-36dd },
+	{ 78224850859e52dd, -10e-28dd, -99e-8dd, -7822485085900000e20dd },
+	{ -2e-19dd, 6e-30dd, -9245616324149372e-78dd, -1200000000000009e-63dd },
+	{ 561e39dd, 7e-30dd, -96715e-29dd, 3927000000000000e-3dd },
+	{ -10e-44dd, 99e52dd, -9e3dd, -99000009e3dd },
+	{ -1000000000000000e-30dd, -880018997536143e-25dd, 15e-88dd, 8800189975361430e-41dd },
+	{ -69991579e18dd, -379e-37dd, 999999999999999e-15dd, 1000000002652680e-15dd },
+	{ 5e-39dd, -164565e11dd, -763225052158548e-56dd, -8228250000000000e-38dd },
+	{ -5000000000000000e37dd, 95e4dd, 106494853e97dd, 1064948530000000e90dd },
+	{ -1637553e-60dd, 337608483e-86dd, -333e-62dd, -3330000000000000e-75dd },
+	{ -82283782247489e58dd, -5898600293970e14dd, -7462990255e-15dd, 4853591421540021e83dd },
+	{ 95641476724e-96dd, -3425769784e23dd, -10e20dd, -1000000000000000e6dd },
+	{ 7e-28dd, -8487991746884e30dd, 46e108dd, 4600000000000000e94dd },
+	{ -9999999999999998e-13dd, 9999999999999999e-79dd, 9999999999999998e-158dd, -9999999999999997e-76dd },
+	{ -5000000000000001e-11dd, -53834069983e-55dd, 15e-96dd, 2691703499150001e-55dd },
+	{ -3174146879555e1dd, 7198388e56dd, 70563879362e-17dd, -2284874080802616e61dd },
+	{ -5327499002501e51dd, -404e57dd, 5e12dd, 2152309597010404e108dd },
+	{ 9e68dd, 929e77dd, -8938365421739e207dd, -8938365421739000e204dd },
+	{ -4721940895496827e-85dd, -311677926e-21dd, 15e-193dd, 1471724745003034e-97dd },
+	{ 542097002138520e-65dd, 35e28dd, 387255402e59dd, 3872554020000000e52dd },
+	{ -99e-97dd, 5000000000000001e-75dd, 1612229827e-278dd, -4950000000000001e-170dd },
+	{ -21172172743336e-62dd, -4999999999999999e34dd, -10e47dd, -1000000000000000e33dd },
+	{ -4281617101163e90dd, -8841495003e30dd, 226746796e25dd, 3785589620469201e127dd },
+	{ 54436729428e75dd, 8e90dd, 361794585418639e246dd, 3617945854186390e245dd },
+	{ -5e52dd, 861708039070e77dd, 209698e75dd, -4308540195350000e126dd },
+	{ 2108640083e-100dd, -50e8dd, -474872351e-189dd, -1054320041500000e-96dd },
+	{ -9916e-69dd, 98524666643e-72dd, 1150344e-235dd, -9769705944319880e-142dd },
+	{ 90952e77dd, 5000000000000001e32dd, -9999999999999998e39dd, 4547600000000001e114dd },
+	{ 95e-34dd, 4999999999999999e-73dd, -1000000000000000e-195dd, 4749999999999999e-105dd },
+	{ 10e85dd, 4999999999999999e-95dd, -21e52dd, -2100000000000000e38dd },
+	{ -53e91dd, 327855526886e24dd, 999999999999999e161dd, 9999999999999990e160dd },
+	{ -79337249834711e-35dd, 952438850e-64dd, 9e-189dd, -7556387899473483e-92dd },
+	{ 2985e61dd, -15129440114099e68dd, -95e220dd, -9500000000000000e206dd },
+	{ -7705651450358501e-58dd, -9999999999999999e-18dd, -767e16dd, -7670000000000000e3dd },
+	{ 9869670852713631e13dd, 2879377e20dd, -6611903099e1dd, 2841850325087402e40dd },
+	{ 8530713622e-61dd, -16749197539e-62dd, 999999999999999e-12dd, 9999999999999990e-13dd },
+	{ -9499e9dd, -440836438545291e5dd, 50e-85dd, 4187505329741719e17dd },
+	{ -1e-9dd, -99e95dd, 99e40dd, 9900000000000000e72dd },
+	{ -63952e60dd, 9521449e89dd, -8721267275232576e107dd, -6089157064480000e145dd },
+	{ -937e-92dd, -99e90dd, -561244e42dd, -5612440000000000e32dd },
+	{ 853414056e100dd, 2137701e-22dd, 42356532e-11dd, 1824344080925256e78dd },
+	{ 9e51dd, -4198147643977e-100dd, 7376235228383180e33dd, 7376235228383180e33dd },
+	{ 78e88dd, -941974801404351e54dd, -487e249dd, -4870000000000000e236dd },
+	{ -4406900002139145e69dd, 487e38dd, 4276662e149dd, 4276662000000000e140dd },
+	{ 4601585483e100dd, -1000000000000001e34dd, -6880e40dd, -4601585483000005e143dd },
+	{ -99e-15dd, -1256364e12dd, -351046452306e-47dd, 1243800360000000e-10dd },
+	{ 895078e-77dd, 1e79dd, -97395048e79dd, -9739504800000000e71dd },
+	{ 47478e46dd, -95e-55dd, -986853743962811e37dd, -9868537439628110e36dd },
+	{ 58623128368e30dd, -8615778e32dd, 5050838596841905e64dd, 196e62dd },
+	{ 10398e41dd, 763e4dd, -7933674e45dd, 0e45dd },
+	{ 639579560163088e-23dd, -50e1dd, 3197897800815442e-21dd, 20e-22dd },
+	{ 96171852970e-11dd, 15e-14dd, -1442577794551e-25dd, -1e-25dd },
+	{ 999999999999999e-33dd, 999999999999999e-43dd, -9999999999999979e-62dd, 100000000000001e-76dd },
+	{ 9849910408534774e5dd, 838742548809e44dd, -8261538961594757e61dd, -2188131215834e49dd },
+	{ 62e17dd, 1e49dd, -61e66dd, 1e66dd },
+	{ 2772445189529373e-27dd, 999999999999999e-5dd, -2772445189529372e-17dd, -1772445189529373e-32dd },
+	{ 9999999999999999e47dd, -235e-39dd, 2349999999999998e11dd, -1765e8dd },
+	{ 1000000000000001e36dd, 968028173254583e-46dd, -9680281732545838e4dd, 168028173254583e-10dd },
+	{ 73e-1dd, -2418537739e-2dd, 176553254947e-3dd, 0e-3dd },
+	{ 883163e-24dd, -15e30dd, 13247445e6dd, 0e6dd },
+	{ 84240911e-32dd, -27106772e0dd, 2283499167549290e-32dd, -2e-32dd },
+	{ 1000000000000000e-25dd, 4999999999999999e-15dd, -4999999999999999e-25dd, 0e-40dd },
+	{ 401714500594e31dd, -6951542e38dd, 2792535222888218e72dd, 2052e69dd },
+	{ 100933547178015e-35dd, -477795313241155e-25dd, 4822557579046055e-47dd, -23213409207325e-60dd },
+	{ 37e13dd, 783e-45dd, -28970e-32dd, 1e-32dd },
+	{ 5541581979273e38dd, -50e24dd, 277079098963648e62dd, -2e62dd },
+	{ 50e-41dd, 6506479487839e46dd, -325323974391949e5dd, 1e5dd },
+	{ 28196287e-2dd, 8593442139245315e26dd, -2423031608760551e32dd, -234854595e24dd },
+	{ 9e11dd, 9999999999999998e35dd, -8999999999999997e47dd, 12e46dd },
+	{ 9e34dd, -6152500527471e-49dd, 55372504747241e-15dd, 2e-15dd },
+	{ 704652648e8dd, 12e-31dd, -8455831776e-23dd, 0e-23dd },
+	{ 8487564395435e12dd, 4999999999999999e-16dd, -4243782197717501e9dd, -18487564395435e-4dd },
+	{ 1519321688802e5dd, 39421e-22dd, -5989318029426362e-16dd, 22e-17dd },
+	{ 881592841219823e21dd, -56764e-46dd, 5004273603900204e-21dd, 7228e-25dd },
+	{ 209943144038e-35dd, 10e-34dd, -2099431440378e-69dd, 2e-69dd },
+	{ 5785e-8dd, -54e21dd, 312390e13dd, 0e13dd },
+	{ 1000000000000001e46dd, -302941031e49dd, 3029410310000002e103dd, -102941031e95dd },
+	{ 5e-43dd, -9833207e-45dd, 49166035e-88dd, 0e-88dd },
+	{ 4999999999999999e-14dd, 7589645782e28dd, -3794822891000000e24dd, -7589645782e14dd },
+	{ 855192371663e-26dd, 1153880024849762e17dd, -9867893950658291e2dd, 240041094206e-9dd },
+	{ 797e33dd, 60198e-27dd, -47977805e6dd, 1e6dd },
+	{ 9e-33dd, -23870075e-8dd, 214830675e-41dd, 0e-41dd },
+	{ 2092e29dd, -2e30dd, 4183e59dd, -1e59dd },
+	{ 6623652e-18dd, 16542e-7dd, -109568451385e-25dd, -1e-25dd },
+	{ 367406041899e16dd, -60511e-19dd, 2223210700135037e-2dd, -19e-3dd },
+	{ 480466417966448e-5dd, 9999999999999999e2dd, -4804664179664479e12dd, 519533582033552e-3dd },
+	{ 54252671544619e-18dd, 3e3dd, -162758014633857e-15dd, 0e-15dd },
+	{ 10e-16dd, -10e9dd, 101e-7dd, 1e-7dd },
+	{ 876661006564e18dd, 24841e48dd, -2177713606405630e67dd, 24e66dd },
+	{ 3787421408524e-7dd, -8093e37dd, 3065160145918474e31dd, 8e30dd },
+	{ 176295793158e31dd, -9e-1dd, 1586662138424e30dd, 2e30dd },
+	{ 819826e21dd, 1e-37dd, -819824e-16dd, 2e-16dd },
+	{ 1e47dd, -32520520664095e-26dd, 32520520664094e21dd, -1e21dd },
+	{ 68656e-4dd, 1e23dd, -68654e19dd, 2e19dd },
+	{ 42914e-15dd, -1172796436024e31dd, 5032938625553393e17dd, -6e16dd },
+	{ 7360162319277e22dd, -5e21dd, 36800811596385e43dd, 0e43dd },
+	{ 578860976581e25dd, 25492056791255e-18dd, -1475635688924418e17dd, 2560599155e7dd },
+	{ 1000000000000000e-23dd, 5000000000000000e35dd, -5000000000000001e27dd, -1000000000000000e12dd },
+	{ 656520956240544e-31dd, -99102e12dd, 6506253980535038e-15dd, -11488e-19dd },
+	{ 4999999999999999e44dd, 4403735e-40dd, -2201867499999998e11dd, 15596265e4dd },
+	{ 10477135e17dd, -9e-28dd, 94294215e-11dd, 0e-11dd },
+	{ 854576736e-23dd, -488762511090e2dd, 4176850714064559e-16dd, -102240e-21dd },
+	{ 5000000000000001e36dd, -9999999999999998e-49dd, 5000000000000002e3dd, 2000000000000000e-12dd },
+	{ 42977706e-42dd, -96911758e-46dd, 4165045043267146e-88dd, -2e-88dd },
+	{ 1000000000000000e26dd, -634806e-19dd, 6348059999999998e12dd, -200000e7dd },
+	{ 52380e-5dd, 9e49dd, -471418e44dd, 2e44dd },
+	{ 5e18dd, -99e48dd, 494e66dd, -1e66dd },
+	{ 631904166354e-49dd, -95e2dd, 60030895803630e-47dd, 0e-47dd },
+	{ 9e-41dd, 79397765e-42dd, -714579885e-83dd, 0e-83dd },
+	{ 95e37dd, -67073958e39dd, 6372026010e76dd, 0e76dd },
+	{ 49e-23dd, -80e48dd, 3920e25dd, 0e25dd },
+	{ 10e-15dd, -9999999999999998e27dd, 9999999999999998e13dd, 0e12dd },
+	{ 805053768216224e-14dd, 36558e-18dd, -2943115565844872e-28dd, -3008e-32dd },
+	{ 158858e-3dd, -5000000000000001e-48dd, 7942900000000002e-46dd, 41142e-51dd },
+	{ 374e7dd, 242e-8dd, -90510e-1dd, -2e-1dd },
+	{ 54856854817e-41dd, 411995e17dd, -2260074990032993e-23dd, -15e-24dd },
+	{ 833682958653330e28dd, 25573e-8dd, -2131977430164161e24dd, -1910e20dd },
+	{ 9999999999999998e-25dd, -59221e-37dd, 5922099999999999e-57dd, 18442e-62dd },
+	{ 42475717e-2dd, -275679188e16dd, 0e0dd, -1170967117227780e15dd },
+	{ 97970347e-5dd, -357519165e17dd, 0e0dd, -3502627665420026e13dd },
+	{ 11484333e-4dd, 629484499e4dd, 0e0dd, 7229209604854167e0dd },
+	{ 77992069e-2dd, -795316491e19dd, 0e0dd, -6202837864290988e18dd },
+	{ 20354495e-9dd, -509709118e14dd, 0e0dd, -1037487169378541e6dd },
+	{ 18588631e6dd, 178302896e4dd, 0e0dd, 3314406739975376e10dd },
+	{ 65823295e19dd, 156995401e-12dd, 0e0dd, 1033395459366630e8dd },
+	{ 19810135e-17dd, 593601504e12dd, 0e0dd, 1175932593044304e-4dd },
+	{ 75428719e-12dd, 466976265e18dd, 0e0dd, 3522342147235454e7dd },
+	{ 84484451e-15dd, 477643356e12dd, 0e0dd, 4035343670545756e-2dd },
+	{ 20877611e12dd, 958901152e19dd, 0e0dd, 2001956523890787e32dd },
+	{ 76563043e2dd, -646156803e-18dd, 0e0dd, -4947173109283153e-15dd },
+	{ 28773637e-13dd, -485007676e-4dd, 0e0dd, -1395543481143761e-16dd },
+	{ 75922051e-11dd, 669975866e-6dd, 0e0dd, 5086594186722117e-16dd },
+	{ 16592507e7dd, 852927727e1dd, 0e0dd, 1415220928074159e9dd },
+	{ 30051753e-8dd, -223264253e14dd, 0e0dd, -6709482184885509e6dd },
+	{ 56563075e12dd, -218163006e-13dd, 0e0dd, -1233997047060345e0dd },
+	{ 85422977e13dd, -549041539e-16dd, 0e0dd, -4690076275804160e-2dd },
+	{ 88207937e-1dd, 627299613e6dd, 0e0dd, 5533280474362838e6dd },
+	{ 20116425e18dd, 296070760e17dd, 0e0dd, 5955885238233000e35dd },
+	{ 58200793e11dd, -792637427e-9dd, 0e0dd, -4613212681287961e3dd },
+	{ 50895233e16dd, -678194649e16dd, 0e0dd, -3451687468020822e33dd },
+	{ 88505893e9dd, 422426255e-16dd, 0e0dd, 3738721292542072e-6dd },
+	{ 49326223e-19dd, 732657746e-20dd, 0e0dd, 3613923936187336e-38dd },
+	{ 86270881e-18dd, 619125139e-7dd, 0e0dd, 5341247119077746e-24dd },
+	{ 35028343e-18dd, -142848928e-13dd, 0e0dd, -5003761247166304e-31dd },
+	{ 13325025e-8dd, -651959160e-9dd, 0e0dd, -8687372105979000e-17dd },
+	{ 72932331e8dd, 180217131e1dd, 0e0dd, 1314365544996236e10dd },
+	{ 80352153e7dd, -907906002e-16dd, 0e0dd, -7295220198232231e-8dd },
+	{ 50418525e12dd, -385985495e-14dd, 0e0dd, -1946081932929488e-1dd },
+	{ 7724241523254167e0dd, 5e-1dd, -0e-20dd, 3862120761627084e0dd },
+	{ 2330802670470394e0dd, 5e-1dd, 1e-38dd, 1165401335235197e0dd },
+	{ 1239954314327315e0dd, 5e-1dd, 0e-33dd, 6199771571636575e-1dd },
+	{ 2557775618247163e0dd, 5e-1dd, 0e-22dd, 1278887809123582e0dd },
+	{ 7879016092743362e0dd, 5e-1dd, -0e-23dd, 3939508046371681e0dd },
+	{ 6271970849185244e0dd, 5e-1dd, -0e-36dd, 3135985424592622e0dd },
+	{ 4652950960124529e0dd, 5e-1dd, -0e-27dd, 2326475480062264e0dd },
+	{ 3879510858156276e0dd, 5e-1dd, -0e-21dd, 1939755429078138e0dd },
+	{ 3856346557192404e0dd, 5e-1dd, 0e-23dd, 1928173278596202e0dd },
+	{ 4708458211537228e0dd, 5e-1dd, -0e-36dd, 2354229105768614e0dd },
+	{ 8186825348409403e0dd, 5e-1dd, -1e-33dd, 4093412674204701e0dd },
+	{ 3730305455992246e0dd, 5e-1dd, -0e-37dd, 1865152727996123e0dd },
+	{ 6065372367749155e0dd, 5e-1dd, -0e-26dd, 3032686183874578e0dd },
+	{ 8338346757021560e0dd, 5e-1dd, -0e-40dd, 4169173378510780e0dd },
+	{ 4851605765128188e0dd, 5e-1dd, 0e-39dd, 2425802882564094e0dd },
+	{ 6168146460902473e0dd, 5e-1dd, -0e-39dd, 3084073230451236e0dd },
+	{ 1739557482602674e0dd, 5e-1dd, -0e-24dd, 8697787413013370e-1dd },
+	{ 8587388168906449e0dd, 5e-1dd, -0e-31dd, 4293694084453224e0dd },
+	{ 4482247984476916e0dd, 5e-1dd, -1e-23dd, 2241123992238458e0dd },
+	{ 5321794917731191e0dd, 5e-1dd, -1e-35dd, 2660897458865595e0dd },
+	{ 9187569919857226e0dd, 5e-1dd, -0e-36dd, 4593784959928613e0dd },
+	{ 1622607445302867e0dd, 5e-1dd, -1e-25dd, 8113037226514335e-1dd },
+	{ 8983845758598304e0dd, 5e-1dd, 0e-33dd, 4491922879299152e0dd },
+	{ 7702226304037998e0dd, 5e-1dd, 0e-35dd, 3851113152018999e0dd },
+	{ 5711563117500101e0dd, 5e-1dd, 0e-33dd, 2855781558750050e0dd },
+	{ 3551199628001245e0dd, 5e-1dd, -0e-24dd, 1775599814000622e0dd },
+	{ 7789110769521253e0dd, 5e-1dd, 0e-33dd, 3894555384760626e0dd },
+	{ 8340928196744154e0dd, 5e-1dd, 0e-25dd, 4170464098372077e0dd },
+	{ 3096934282434379e0dd, 5e-1dd, -1e-25dd, 1548467141217189e0dd },
+	{ 1496555778292628e0dd, 5e-1dd, -0e-34dd, 7482778891463140e-1dd },
+	{ -3101662e-158dd, -4999999999999999e-26dd, 0e0dd, 1550831000000000e-177dd },
+	{ -5000000000000001e-358dd, -500465404555e-100dd, 0e0dd, 0e-398dd },
+	{ 35175e-109dd, -91760869890261e-88dd, -6524e-385dd, -3227688598389931e-194dd },
+	{ -999999999999999e-246dd, -5000000000000001e-85dd, 23765e-386dd, 4999999999999996e-316dd },
+	{ 5e-391dd, -786e-75dd, 83467575852445e-395dd, 8346757585244500e-397dd },
+	{ 99e-226dd, -9999999999999998e-99dd, 720298445001296e-381dd, -9899999999999998e-323dd },
+	{ 1000000000000000e-277dd, 4999999999999999e-65dd, -9999999999999999e-393dd, 4999999999999999e-327dd },
+	{ 9787118e-314dd, 75e-81dd, -50e-389dd, 684033850e-395dd },
+	{ 2011824392449055e-321dd, -8464e-89dd, 0e0dd, -17028082e-398dd },
+	{ 7340575115e-295dd, -9999999999999998e-5dd, 28470353120237e-392dd, -7340575114999999e-290dd },
+	{ 9999999999999999e-140dd, 10e-78dd, 597324771212308e-384dd, 9999999999999999e-217dd },
+	{ -9613338584214e-125dd, -4999999999999999e-73dd, 0e0dd, 4806669292106999e-185dd },
+	{ -511939735091032e-308dd, 50e-28dd, 0e0dd, -2559698675455160e-335dd },
+	{ -62702604633746e-142dd, -162520081533493e-39dd, 0e0dd, 1019043241743878e-168dd },
+	{ 99e-136dd, 86006e-14dd, -46859851109919e-383dd, 8514594000000000e-159dd },
+	{ 1000000000000001e-149dd, 38315794649e-9dd, 0e0dd, 3831579464900004e-148dd },
+	{ 753447e-117dd, -4999999999999999e-22dd, -93e-387dd, -3767234999999999e-133dd },
+	{ -93901584e-160dd, 742727173e-65dd, 0e0dd, -6974325802454203e-224dd },
+	{ 99631242469721e-114dd, -225e-76dd, -35503098313e-390dd, -2241702955568723e-189dd },
+	{ 662463767e-251dd, -47571251523525e-47dd, 0e0dd, -3151423048517886e-291dd },
+	{ 1000000000000000e-216dd, 95e-92dd, -1e-396dd, 9500000000000000e-307dd },
+	{ -606e-392dd, 14792810707e-21dd, 0e0dd, -0e-398dd },
+	{ -790e-128dd, 99e-18dd, 0e0dd, -78210e-146dd },
+	{ 5000000000000001e-161dd, -122777135339e-70dd, 0e0dd, -6138856766950001e-220dd },
+	{ 9e-114dd, 77294877162e-37dd, 1000000000000000e-386dd, 6956538944580000e-155dd },
+	{ -95e-376dd, -1652086169060e-37dd, -81211344323e-385dd, -8121134432300000e-390dd },
+	{ -317876e-232dd, 45754390e-75dd, 0e0dd, -14544222475640e-307dd },
+	{ 144158019517003e-152dd, -1e-25dd, 5e-397dd, -1441580195170030e-178dd },
+	{ 1613779614e-310dd, 2531156e-20dd, 0e0dd, 4084727952653784e-330dd },
+	{ -551701907e-336dd, -1000000000000001e-68dd, 0e0dd, 5517019070000006e-396dd },
+	{ -8e-356dd, 700364631127e-26dd, 93796757521680e-388dd, -5602823252258478e-385dd },
+	{ 375787167276e-282dd, 5320e-3dd, 3129106670660905e-397dd, 1999187729908320e-285dd },
+	{ -3112175240410e-323dd, -59089150e-47dd, -266275e-391dd, 1838957896068726e-365dd },
+	{ -6490484157e-282dd, -10e-78dd, -6e-387dd, 6490484157000000e-365dd },
+	{ 8013181490e-214dd, -3e-16dd, 0e0dd, -24039544470e-230dd },
+	{ -4999999999999999e-173dd, -85e-30dd, -1000000000000001e-389dd, 4249999999999999e-201dd },
+	{ -5122533e-343dd, -865085972956e-54dd, -19870363760e-398dd, 4431431442317181e-394dd },
+	{ 7293811196e-100dd, -37307935367234e-15dd, 4999999999999999e-393dd, -2721170366811757e-107dd },
+	{ 3197234956923358e-187dd, 657801732e-9dd, 0e0dd, 2103146692275130e-187dd },
+	{ 9999999999999999e-355dd, 4999999999999999e-44dd, 98550321137253e-392dd, 5000000000098549e-383dd },
+	{ -809824913517958e-180dd, -2947e-96dd, 0e0dd, 2386554020137422e-273dd },
+	{ 12546236951291e-323dd, 1e-96dd, 0e0dd, 0e-398dd },
+	{ 1631200e-367dd, 5e-34dd, 0e0dd, 8156e-398dd },
+	{ 6e-330dd, 281629e-15dd, 5083351196e-385dd, 1689774000000000e-354dd },
+	{ 7534197e-147dd, 871343e-88dd, 0e0dd, 6564869816571e-235dd },
+	{ 9e-144dd, 6076e-84dd, 8156644542111140e-386dd, 5468400000000000e-239dd },
+	{ 4811795e-357dd, 9054165e-72dd, 0e0dd, 0e-398dd },
+	{ 50e-144dd, 1e-14dd, -4999999999999999e-385dd, 5000000000000000e-172dd },
+	{ -3923996970233e-210dd, 287133496779e-66dd, 5327e-396dd, -1126710971413203e-267dd },
+	{ -50e-161dd, -967586e-59dd, 0e0dd, 48379300e-220dd },
+	{ -2246162e-244dd, 3261695209443e-72dd, 45e-384dd, -7326295835032908e-313dd },
+	{ -46203288795256e-259dd, 4960975830e-20dd, -99e-387dd, -2292133989797748e-271dd },
+	{ 6130e-357dd, 999999999999999e-42dd, 81310e-391dd, 6130008130999994e-396dd },
+	{ 99e-181dd, -9999999999999998e-13dd, -5408881e-380dd, -9899999999999998e-192dd },
+	{ 3232e-220dd, 887e-98dd, 0e0dd, 2866784e-318dd },
+	{ -3313e-252dd, -8854378621786e-84dd, 0e0dd, 2933455637397702e-335dd },
+	{ -970840e-152dd, 8112e-92dd, 114295932e-392dd, -7875454080000000e-250dd },
+	{ 50e-373dd, 99e-81dd, 0e0dd, 0e-398dd },
+	{ -7641e-227dd, 78357187e-75dd, 6618043e-380dd, -5987272658670000e-306dd },
+	{ 54049485e-304dd, -8576603722916e-97dd, 0e0dd, -4635610142726925e-396dd },
+	{ 5484420e-395dd, 3021041071429587e-9dd, 0e0dd, 1656865807296986e-397dd },
+	{ 2274488000088549e-391dd, 394367e-10dd, 0e0dd, 8969830091309208e-396dd },
+	{ 2e-393dd, -357838388341e-10dd, 0e0dd, -7156768e-398dd },
+	{ 1000000000000000e-390dd, -25209189e-3dd, 0e0dd, -2520918900000000e-386dd },
+	{ 762132467e-390dd, 94690743731e-1dd, 0e0dd, 7216689012177181e-387dd },
+	{ 80331813e-390dd, 8721891350719e-8dd, 0e0dd, 7006453449922761e-393dd },
+	{ 9999999999999999e-396dd, -45801387e-5dd, 0e0dd, -4580138700000000e-393dd },
+	{ 1e-397dd, -7520834e-7dd, 0e0dd, -8e-398dd },
+	{ 5e-394dd, 98e-10dd, 0e0dd, 0e-398dd },
+	{ 18489e-398dd, 59398181725341e-8dd, 0e0dd, 10982129819e-398dd },
+	{ 64e-397dd, 6032974829e-4dd, 0e0dd, 386110389e-398dd },
+	{ 9307262332942e-390dd, -4794e-10dd, 0e0dd, -446190156241239e-398dd },
+	{ 31739941880e-396dd, 90220855312e-10dd, 0e0dd, 28636047039668e-398dd },
+	{ 85922621e-390dd, -2513910314079e-7dd, 0e0dd, -2160017631446009e-392dd },
+	{ 1000000000000001e-398dd, -83094371770187e-10dd, 0e0dd, -8309437177018708e-395dd },
+	{ 3100425758296674e-391dd, -96648105936547e-3dd, 0e0dd, -2996502771362560e-380dd },
+	{ 4e-398dd, 3927825e-6dd, 0e0dd, 16e-398dd },
+	{ 180660e-393dd, -71908391e-6dd, 0e0dd, -1299096991806e-398dd },
+	{ 98421904736785e-394dd, 8e-1dd, 0e0dd, 787375237894280e-395dd },
+	{ 372619206086651e-391dd, -5809088634e-7dd, 0e0dd, -2164577994888068e-389dd },
+	{ 4999999999999999e-395dd, -8698e-4dd, 0e0dd, -4348999999999999e-395dd },
+	{ 47e-396dd, 7780971201262e-8dd, 0e0dd, 365705646e-398dd },
+	{ 15e-392dd, -999999999999999e-5dd, 0e0dd, -1499999999999998e-396dd },
+	{ 156906473796e-390dd, -9386e-9dd, 0e0dd, -147272416304926e-398dd },
+	{ 45607e-398dd, 796099524e-5dd, 0e0dd, 363077110e-398dd },
+	{ 10e-393dd, 5000000000000001e-10dd, 0e0dd, 500000000000e-398dd },
+	{ 72401e-397dd, 95e-5dd, 0e0dd, 688e-398dd },
+	{ 63397902313e-398dd, 3396378516367e-3dd, 0e0dd, 2153232733986069e-393dd },
+	{ 5000000000000000e-390dd, -982889715527e-3dd, 0e0dd, -4914448577635000e-381dd },
+	{ 7625e-395dd, 50e-2dd, 0e0dd, 381250e-397dd },
+	{ -38224459e274dd, 5000000000000000e170dd, 999999999999999e357dd, NINF },
+	{ 221e337dd, 5000000000000001e168dd, 695293773306e355dd, PINF },
+	{ -9536249e320dd, -4151161248894e83dd, -88138086540979e352dd, PINF },
+	{ 243e189dd, -1084368562234e93dd, -15e351dd, -1500000000000000e337dd },
+	{ -43e300dd, -2627500765466e154dd, -5000000000000000e357dd, PINF },
+	{ -3303348174227e258dd, 9147733113845e116dd, 64794e351dd, NINF },
+	{ -9e324dd, -9739051460648405e124dd, 5e359dd, PINF },
+	{ -9001e215dd, 596848688e47dd, -17e346dd, -1700000000000000e332dd },
+	{ 15e210dd, 951282e198dd, -10e369dd, PINF },
+	{ -648240301596966e317dd, -541e164dd, 15e368dd, PINF },
+	{ -999999999999999e173dd, -5e85dd, -85712e364dd, -8571200000000000e353dd },
+	{ 5000000000000001e324dd, -4488550693e109dd, 69341e352dd, NINF },
+	{ 1e192dd, 65897896803066e23dd, 9315822852e364dd, 9315822852000000e358dd },
+	{ 1000000000000001e353dd, -9e39dd, 62e369dd, NINF },
+	{ -5000000000000000e266dd, -999999999999999e36dd, -481379394295070e348dd, -4813793942950700e347dd },
+	{ -736874e275dd, -2473936024898e155dd, 2921991634e355dd, PINF },
+	{ -5e356dd, 9945077190740e5dd, 1000000000000000e346dd, -4972538595369900e359dd },
+	{ -7684161742238411e239dd, -65276189643e129dd, 43578127e352dd, PINF },
+	{ 7e319dd, 95e74dd, 554618e365dd, PINF },
+	{ 50e363dd, -354160904e135dd, -638378624353e362dd, NINF },
+	{ 2620e275dd, 7741870e5dd, -52123227884e369dd, -5212322788400000e364dd },
+	{ -7e205dd, -1000000000000000e57dd, -5000000000000000e343dd, -5000000000000000e343dd },
+	{ 248795221945462e327dd, -9999999999999999e71dd, 1275767996930647e348dd, NINF },
+	{ 42e173dd, 9367e95dd, -6746120231747e358dd, -6746120231747000e355dd },
+	{ -1000000000000001e223dd, 367e85dd, 5000000000000001e359dd, 5000000000000001e359dd },
+	{ 8352621529480e277dd, -5000000000000000e167dd, 416418735e353dd, NINF },
+	{ 4999999999999999e338dd, -312985414298493e47dd, -830e354dd, NINF },
+	{ -9e213dd, -15e153dd, 3768213439071166e356dd, 3769563439071166e356dd },
+	{ 368639515395293e270dd, -1460760713258497e22dd, 1000000000000000e346dd, 1000000000000000e346dd },
+	{ -369509538e238dd, -84137e184dd, -95650793902617e366dd, PINF },
+	{ 95e156dd, -6927354040e190dd, 9499063e362dd, 9499062999934190e353dd },
+	{ -138e264dd, 525731468029827e74dd, -9999999999999999e345dd, -1000000725509426e346dd },
+	{ 9999999999999998e267dd, -6e29dd, 94e359dd, 9400000000000000e345dd },
+	{ -10e286dd, -299029831301e58dd, 7911e341dd, 2990298313017911e341dd },
+	{ -1e249dd, -681928422e100dd, -11670409691e342dd, 6819272549590309e342dd },
+	{ 46e205dd, 24e19dd, 4785993951601e347dd, 4785993951601000e344dd },
+	{ 294372458e199dd, -28624123e54dd, 15e352dd, 1500000000000000e338dd },
+	{ -60e214dd, -958e144dd, -2638315610739e360dd, -263831561016420e358dd },
+	{ -8346473649305e364dd, 1000000000000001e23dd, -421303296775240e355dd, NINF },
+	{ -1e174dd, -4965794084e5dd, 95e349dd, 9500000000000000e335dd },
+	{ -440928123e260dd, 99e165dd, 691497176605651e355dd, NINF },
+	{ -7e327dd, 1e93dd, -6626e364dd, NINF },
+	{ 747694221953519e252dd, 846e141dd, 4999999999999999e342dd, PINF },
+	{ 8776e195dd, -59942265672e97dd, -5e355dd, -5000000000000000e340dd },
+	{ 166655081022806e226dd, 6173752245037387e110dd, -5744818509e342dd, 1028887180611430e351dd },
+	{ -46892601987814e272dd, -5000000000000001e167dd, 2e355dd, PINF },
+	{ -958222901459632e311dd, 4955243e58dd, 4e360dd, NINF },
+	{ 496846e318dd, 58768299137100e76dd, -99e360dd, PINF },
+	{ -83222331193e208dd, -41086e165dd, -253e365dd, PINF },
+	{ 3106e271dd, -6456477285792e8dd, -479203135994676e367dd, -4792031359946760e366dd },
+	{ 65744875167e196dd, -3e94dd, -54134160e343dd, -5413416000000000e335dd },
+	{ -8535284e229dd, 5032626e2dd, 5e354dd, 5000000000000000e339dd },
+	{ -16439774461e312dd, -2610832123789e192dd, -767e353dd, PINF },
+	{ 565916e185dd, 99e50dd, 7284967e366dd, 7284967000000000e357dd },
+	{ -15e366dd, 5000000000000001e74dd, 999999999999999e343dd, NINF },
+	{ 1000000000000000e226dd, -390151598948e167dd, 5e349dd, NINF },
+	{ 2e254dd, -20417468e35dd, -999999999999999e344dd, -9999999999999990e343dd },
+	{ -1000000000000000e306dd, 7062382270059272e80dd, -93154e346dd, NINF },
+	{ 9928e252dd, -47533087753945e124dd, 5e350dd, NINF },
+	{ -61166e280dd, 4763871193e108dd, -931118415e360dd, NINF },
+	{ 7361514259081127e369dd, 1546e-3dd, -7361514259081127e369dd, 4019386785458295e369dd },
+	{ 6484749650571481e369dd, 1354e-3dd, -6484749650571481e369dd, 2295601376302304e369dd },
+	{ 5688969779231128e369dd, 1520e-3dd, -5688969779231128e369dd, 2958264285200187e369dd },
+	{ 9958442475670933e369dd, 1240e-3dd, -9958442475670933e369dd, 2390026194161024e369dd },
+	{ 7204888877410666e369dd, 1439e-3dd, -7204888877410666e369dd, 3162946217183282e369dd },
+	{ 7296629319330365e369dd, 1513e-3dd, -7296629319330365e369dd, 3743170840816477e369dd },
+	{ 9379058098605770e369dd, 1841e-3dd, -9379058098605770e369dd, 7887787860927453e369dd },
+	{ 7366553666700671e369dd, 1827e-3dd, -7366553666700671e369dd, 6092139882361455e369dd },
+	{ 6182102495597365e369dd, 1934e-3dd, -6182102495597365e369dd, 5774083730887939e369dd },
+	{ 5750270863065354e369dd, 1849e-3dd, -5750270863065354e369dd, 4881979962742486e369dd },
+	{ 9464865857773752e369dd, 1430e-3dd, -9464865857773752e369dd, 4069892318842713e369dd },
+	{ 6282980396460827e369dd, 1127e-3dd, -6282980396460827e369dd, 7979385103505250e368dd },
+	{ 9569164871972924e369dd, 1829e-3dd, -9569164871972924e369dd, 7932837678865554e369dd },
+	{ 6099716972704055e369dd, 1507e-3dd, -6099716972704055e369dd, 3092556505160956e369dd },
+	{ 8995218085554353e369dd, 1522e-3dd, -8995218085554353e369dd, 4695503840659372e369dd },
+	{ 9690348207965730e369dd, 1198e-3dd, -9690348207965730e369dd, 1918688945177215e369dd },
+	{ 9520139598177817e369dd, 1651e-3dd, -9520139598177817e369dd, 6197610878413759e369dd },
+	{ 8512737323357452e369dd, 1259e-3dd, -8512737323357452e369dd, 2204798966749580e369dd },
+	{ 9307672466558367e369dd, 1351e-3dd, -9307672466558367e369dd, 3266993035761987e369dd },
+	{ 5381035839852937e369dd, 1479e-3dd, -5381035839852937e369dd, 2577516167289557e369dd },
+	{ 9056540962265135e369dd, 3e0dd, -6801109065183621e369dd, PINF },
+	{ 7154256878006879e369dd, 5e0dd, -9354164025171149e369dd, PINF },
+	{ 8858764021907887e369dd, 5e0dd, -5767655153597280e369dd, PINF },
+	{ 6395593639170565e369dd, 6e0dd, -6316834496965834e369dd, PINF },
+	{ 8649029020864307e369dd, 4e0dd, -9086957412291452e369dd, PINF },
+	{ 7701670784502499e369dd, 8e0dd, -8453313826201799e369dd, PINF },
+	{ 5778234662849468e369dd, 5e0dd, -8520568664118216e369dd, PINF },
+	{ 9936472752473975e369dd, 3e0dd, -9209286532546015e369dd, PINF },
+	{ 8698104773231547e369dd, 7e0dd, -7925469614026805e369dd, PINF },
+	{ 9125773493063303e369dd, 4e0dd, -5067323388743117e369dd, PINF },
+	{ 1716413478514451e-22dd, 2913051e-65dd, 7659702215819828e-65dd, 7659702215819829e-65dd },
+	{ 1716413478514451e-22dd, 2913051e-65dd, 7659702215819829e-65dd, 7659702215819830e-65dd },
+	{ 1716413478514451e-22dd, 2913051e-65dd, -7659702215819828e-65dd, -7659702215819827e-65dd },
+	{ 1716413478514451e-22dd, 2913051e-65dd, -7659702215819829e-65dd, -7659702215819828e-65dd },
+	{ -1716413478514451e-22dd, 2913051e-65dd, 7659702215819828e-65dd, 7659702215819827e-65dd },
+	{ -1716413478514451e-22dd, 2913051e-65dd, 7659702215819829e-65dd, 7659702215819828e-65dd },
+	{ -1716413478514451e-22dd, 2913051e-65dd, -7659702215819828e-65dd, -7659702215819829e-65dd },
+	{ -1716413478514451e-22dd, 2913051e-65dd, -7659702215819829e-65dd, -7659702215819830e-65dd },
+	{ 1716413478514451e-33dd, 2913051e149dd, 6522733459291284e138dd, 6522733459291285e138dd },
+	{ 1716413478514451e-33dd, 2913051e149dd, 6522733459291285e138dd, 6522733459291286e138dd },
+	{ 1716413478514451e-33dd, 2913051e149dd, -6522733459291284e138dd, -6522733459291283e138dd },
+	{ 1716413478514451e-33dd, 2913051e149dd, -6522733459291285e138dd, -6522733459291284e138dd },
+	{ -1716413478514451e-33dd, 2913051e149dd, 6522733459291284e138dd, 6522733459291283e138dd },
+	{ -1716413478514451e-33dd, 2913051e149dd, 6522733459291285e138dd, 6522733459291284e138dd },
+	{ -1716413478514451e-33dd, 2913051e149dd, -6522733459291284e138dd, -6522733459291285e138dd },
+	{ -1716413478514451e-33dd, 2913051e149dd, -6522733459291285e138dd, -6522733459291286e138dd },
+	{ 1716413478514451e-39dd, 2913051e-83dd, 3417398130775470e-100dd, 3417398130775471e-100dd },
+	{ 1716413478514451e-39dd, 2913051e-83dd, 3417398130775471e-100dd, 3417398130775472e-100dd },
+	{ 1716413478514451e-39dd, 2913051e-83dd, -3417398130775470e-100dd, -3417398130775469e-100dd },
+	{ 1716413478514451e-39dd, 2913051e-83dd, -3417398130775471e-100dd, -3417398130775470e-100dd },
+	{ -1716413478514451e-39dd, 2913051e-83dd, 3417398130775470e-100dd, 3417398130775469e-100dd },
+	{ -1716413478514451e-39dd, 2913051e-83dd, 3417398130775471e-100dd, 3417398130775470e-100dd },
+	{ -1716413478514451e-39dd, 2913051e-83dd, -3417398130775470e-100dd, -3417398130775471e-100dd },
+	{ -1716413478514451e-39dd, 2913051e-83dd, -3417398130775471e-100dd, -3417398130775472e-100dd },
+	{ 721797981448637e-20dd, 6927146e-88dd, 2870415638366094e-86dd, 2870415638366095e-86dd },
+	{ 721797981448637e-20dd, 6927146e-88dd, 2870415638366095e-86dd, 2870415638366096e-86dd },
+	{ 721797981448637e-20dd, 6927146e-88dd, -2870415638366094e-86dd, -2870415638366093e-86dd },
+	{ 721797981448637e-20dd, 6927146e-88dd, -2870415638366095e-86dd, -2870415638366094e-86dd },
+	{ -721797981448637e-20dd, 6927146e-88dd, 2870415638366094e-86dd, 2870415638366093e-86dd },
+	{ -721797981448637e-20dd, 6927146e-88dd, 2870415638366095e-86dd, 2870415638366094e-86dd },
+	{ -721797981448637e-20dd, 6927146e-88dd, -2870415638366094e-86dd, -2870415638366095e-86dd },
+	{ -721797981448637e-20dd, 6927146e-88dd, -2870415638366095e-86dd, -2870415638366096e-86dd },
+	{ 721797981448637e-25dd, 6927146e-43dd, 4103007185458096e-46dd, 4103007185458097e-46dd },
+	{ 721797981448637e-25dd, 6927146e-43dd, 4103007185458097e-46dd, 4103007185458098e-46dd },
+	{ 721797981448637e-25dd, 6927146e-43dd, -4103007185458096e-46dd, -4103007185458095e-46dd },
+	{ 721797981448637e-25dd, 6927146e-43dd, -4103007185458097e-46dd, -4103007185458096e-46dd },
+	{ -721797981448637e-25dd, 6927146e-43dd, 4103007185458096e-46dd, 4103007185458095e-46dd },
+	{ -721797981448637e-25dd, 6927146e-43dd, 4103007185458097e-46dd, 4103007185458096e-46dd },
+	{ -721797981448637e-25dd, 6927146e-43dd, -4103007185458096e-46dd, -4103007185458097e-46dd },
+	{ -721797981448637e-25dd, 6927146e-43dd, -4103007185458097e-46dd, -4103007185458098e-46dd },
+	{ 721797981448637e-38dd, 6927146e-28dd, 4130609921908638e-44dd, 4130609921908639e-44dd },
+	{ 721797981448637e-38dd, 6927146e-28dd, 4130609921908639e-44dd, 4130609921908640e-44dd },
+	{ 721797981448637e-38dd, 6927146e-28dd, -4130609921908638e-44dd, -4130609921908637e-44dd },
+	{ 721797981448637e-38dd, 6927146e-28dd, -4130609921908639e-44dd, -4130609921908638e-44dd },
+	{ -721797981448637e-38dd, 6927146e-28dd, 4130609921908638e-44dd, 4130609921908637e-44dd },
+	{ -721797981448637e-38dd, 6927146e-28dd, 4130609921908639e-44dd, 4130609921908638e-44dd },
+	{ -721797981448637e-38dd, 6927146e-28dd, -4130609921908638e-44dd, -4130609921908639e-44dd },
+	{ -721797981448637e-38dd, 6927146e-28dd, -4130609921908639e-44dd, -4130609921908640e-44dd },
+	{ 290309619053e15dd, 17222991151e-53dd, 6957366421084142e-16dd, 6957366421084143e-16dd },
+	{ 290309619053e15dd, 17222991151e-53dd, 6957366421084143e-16dd, 6957366421084144e-16dd },
+	{ 290309619053e15dd, 17222991151e-53dd, -6957366421084142e-16dd, -6957366421084141e-16dd },
+	{ 290309619053e15dd, 17222991151e-53dd, -6957366421084143e-16dd, -6957366421084142e-16dd },
+	{ -290309619053e15dd, 17222991151e-53dd, 6957366421084142e-16dd, 6957366421084141e-16dd },
+	{ -290309619053e15dd, 17222991151e-53dd, 6957366421084143e-16dd, 6957366421084142e-16dd },
+	{ -290309619053e15dd, 17222991151e-53dd, -6957366421084142e-16dd, -6957366421084143e-16dd },
+	{ -290309619053e15dd, 17222991151e-53dd, -6957366421084143e-16dd, -6957366421084144e-16dd },
+	{ 290309619053e-31dd, 17222991151e90dd, 6579048323044320e81dd, 6579048323044321e81dd },
+	{ 290309619053e-31dd, 17222991151e90dd, 6579048323044321e81dd, 6579048323044322e81dd },
+	{ 290309619053e-31dd, 17222991151e90dd, -6579048323044320e81dd, -6579048323044319e81dd },
+	{ 290309619053e-31dd, 17222991151e90dd, -6579048323044321e81dd, -6579048323044320e81dd },
+	{ -290309619053e-31dd, 17222991151e90dd, 6579048323044320e81dd, 6579048323044319e81dd },
+	{ -290309619053e-31dd, 17222991151e90dd, 6579048323044321e81dd, 6579048323044320e81dd },
+	{ -290309619053e-31dd, 17222991151e90dd, -6579048323044320e81dd, -6579048323044321e81dd },
+	{ -290309619053e-31dd, 17222991151e90dd, -6579048323044321e81dd, -6579048323044322e81dd },
+	{ 290309619053e13dd, 17222991151e62dd, 7573481641993868e97dd, 7573481641993869e97dd },
+	{ 290309619053e13dd, 17222991151e62dd, 7573481641993869e97dd, 7573481641993870e97dd },
+	{ 290309619053e13dd, 17222991151e62dd, -7573481641993868e97dd, -7573481641993867e97dd },
+	{ 290309619053e13dd, 17222991151e62dd, -7573481641993869e97dd, -7573481641993868e97dd },
+	{ -290309619053e13dd, 17222991151e62dd, 7573481641993868e97dd, 7573481641993867e97dd },
+	{ -290309619053e13dd, 17222991151e62dd, 7573481641993869e97dd, 7573481641993868e97dd },
+	{ -290309619053e13dd, 17222991151e62dd, -7573481641993868e97dd, -7573481641993869e97dd },
+	{ -290309619053e13dd, 17222991151e62dd, -7573481641993869e97dd, -7573481641993870e97dd },
+	{ 83686681651e-2dd, 59746663404e109dd, 5091251325251272e129dd, 5091251325251273e129dd },
+	{ 83686681651e-2dd, 59746663404e109dd, 5091251325251273e129dd, 5091251325251274e129dd },
+	{ 83686681651e-2dd, 59746663404e109dd, -5091251325251272e129dd, -5091251325251271e129dd },
+	{ 83686681651e-2dd, 59746663404e109dd, -5091251325251273e129dd, -5091251325251272e129dd },
+	{ -83686681651e-2dd, 59746663404e109dd, 5091251325251272e129dd, 5091251325251271e129dd },
+	{ -83686681651e-2dd, 59746663404e109dd, 5091251325251273e129dd, 5091251325251272e129dd },
+	{ -83686681651e-2dd, 59746663404e109dd, -5091251325251272e129dd, -5091251325251273e129dd },
+	{ -83686681651e-2dd, 59746663404e109dd, -5091251325251273e129dd, -5091251325251274e129dd },
+	{ 83686681651e-28dd, 59746663404e-34dd, 7444336551646618e-40dd, 7444336551646619e-40dd },
+	{ 83686681651e-28dd, 59746663404e-34dd, 7444336551646619e-40dd, 7444336551646620e-40dd },
+	{ 83686681651e-28dd, 59746663404e-34dd, -7444336551646618e-40dd, -7444336551646617e-40dd },
+	{ 83686681651e-28dd, 59746663404e-34dd, -7444336551646619e-40dd, -7444336551646618e-40dd },
+	{ -83686681651e-28dd, 59746663404e-34dd, 7444336551646618e-40dd, 7444336551646617e-40dd },
+	{ -83686681651e-28dd, 59746663404e-34dd, 7444336551646619e-40dd, 7444336551646618e-40dd },
+	{ -83686681651e-28dd, 59746663404e-34dd, -7444336551646618e-40dd, -7444336551646619e-40dd },
+	{ -83686681651e-28dd, 59746663404e-34dd, -7444336551646619e-40dd, -7444336551646620e-40dd },
+	{ 83686681651e-50dd, 59746663404e185dd, 4594357074087704e157dd, 4594357074087705e157dd },
+	{ 83686681651e-50dd, 59746663404e185dd, 4594357074087705e157dd, 4594357074087706e157dd },
+	{ 83686681651e-50dd, 59746663404e185dd, -4594357074087704e157dd, -4594357074087703e157dd },
+	{ 83686681651e-50dd, 59746663404e185dd, -4594357074087705e157dd, -4594357074087704e157dd },
+	{ -83686681651e-50dd, 59746663404e185dd, 4594357074087704e157dd, 4594357074087703e157dd },
+	{ -83686681651e-50dd, 59746663404e185dd, 4594357074087705e157dd, 4594357074087704e157dd },
+	{ -83686681651e-50dd, 59746663404e185dd, -4594357074087704e157dd, -4594357074087705e157dd },
+	{ -83686681651e-50dd, 59746663404e185dd, -4594357074087705e157dd, -4594357074087706e157dd },
+	{ 73544552809e-30dd, 67986000445e116dd, 4693279280590712e108dd, 4693279280590713e108dd },
+	{ 73544552809e-30dd, 67986000445e116dd, 4693279280590713e108dd, 4693279280590714e108dd },
+	{ 73544552809e-30dd, 67986000445e116dd, -4693279280590712e108dd, -4693279280590711e108dd },
+	{ 73544552809e-30dd, 67986000445e116dd, -4693279280590713e108dd, -4693279280590712e108dd },
+	{ -73544552809e-30dd, 67986000445e116dd, 4693279280590712e108dd, 4693279280590711e108dd },
+	{ -73544552809e-30dd, 67986000445e116dd, 4693279280590713e108dd, 4693279280590712e108dd },
+	{ -73544552809e-30dd, 67986000445e116dd, -4693279280590712e108dd, -4693279280590713e108dd },
+	{ -73544552809e-30dd, 67986000445e116dd, -4693279280590713e108dd, -4693279280590714e108dd },
+	{ 73544552809e27dd, 67986000445e100dd, 2786718129159532e149dd, 2786718129159533e149dd },
+	{ 73544552809e27dd, 67986000445e100dd, 2786718129159533e149dd, 2786718129159534e149dd },
+	{ 73544552809e27dd, 67986000445e100dd, -2786718129159532e149dd, -2786718129159531e149dd },
+	{ 73544552809e27dd, 67986000445e100dd, -2786718129159533e149dd, -2786718129159532e149dd },
+	{ -73544552809e27dd, 67986000445e100dd, 2786718129159532e149dd, 2786718129159531e149dd },
+	{ -73544552809e27dd, 67986000445e100dd, 2786718129159533e149dd, 2786718129159532e149dd },
+	{ -73544552809e27dd, 67986000445e100dd, -2786718129159532e149dd, -2786718129159533e149dd },
+	{ -73544552809e27dd, 67986000445e100dd, -2786718129159533e149dd, -2786718129159534e149dd },
+	{ 73544552809e24dd, 67986000445e111dd, 4144447249058320e157dd, 4144447249058321e157dd },
+	{ 73544552809e24dd, 67986000445e111dd, 4144447249058321e157dd, 4144447249058322e157dd },
+	{ 73544552809e24dd, 67986000445e111dd, -4144447249058320e157dd, -4144447249058319e157dd },
+	{ 73544552809e24dd, 67986000445e111dd, -4144447249058321e157dd, -4144447249058320e157dd },
+	{ -73544552809e24dd, 67986000445e111dd, 4144447249058320e157dd, 4144447249058319e157dd },
+	{ -73544552809e24dd, 67986000445e111dd, 4144447249058321e157dd, 4144447249058320e157dd },
+	{ -73544552809e24dd, 67986000445e111dd, -4144447249058320e157dd, -4144447249058321e157dd },
+	{ -73544552809e24dd, 67986000445e111dd, -4144447249058321e157dd, -4144447249058322e157dd },
+	{ 3636181803473e-13dd, 1375068759e147dd, 4874262467122586e156dd, 4874262467122587e156dd },
+	{ 3636181803473e-13dd, 1375068759e147dd, 4874262467122587e156dd, 4874262467122588e156dd },
+	{ 3636181803473e-13dd, 1375068759e147dd, -4874262467122586e156dd, -4874262467122585e156dd },
+	{ 3636181803473e-13dd, 1375068759e147dd, -4874262467122587e156dd, -4874262467122586e156dd },
+	{ -3636181803473e-13dd, 1375068759e147dd, 4874262467122586e156dd, 4874262467122585e156dd },
+	{ -3636181803473e-13dd, 1375068759e147dd, 4874262467122587e156dd, 4874262467122586e156dd },
+	{ -3636181803473e-13dd, 1375068759e147dd, -4874262467122586e156dd, -4874262467122587e156dd },
+	{ -3636181803473e-13dd, 1375068759e147dd, -4874262467122587e156dd, -4874262467122588e156dd },
+	{ 3636181803473e37dd, 1375068759e63dd, 1808103268255160e122dd, 1808103268255161e122dd },
+	{ 3636181803473e37dd, 1375068759e63dd, 1808103268255161e122dd, 1808103268255162e122dd },
+	{ 3636181803473e37dd, 1375068759e63dd, -1808103268255160e122dd, -1808103268255159e122dd },
+	{ 3636181803473e37dd, 1375068759e63dd, -1808103268255161e122dd, -1808103268255160e122dd },
+	{ -3636181803473e37dd, 1375068759e63dd, 1808103268255160e122dd, 1808103268255159e122dd },
+	{ -3636181803473e37dd, 1375068759e63dd, 1808103268255161e122dd, 1808103268255160e122dd },
+	{ -3636181803473e37dd, 1375068759e63dd, -1808103268255160e122dd, -1808103268255161e122dd },
+	{ -3636181803473e37dd, 1375068759e63dd, -1808103268255161e122dd, -1808103268255162e122dd },
+	{ 3636181803473e-11dd, 1375068759e64dd, 4288653538125412e75dd, 4288653538125413e75dd },
+	{ 3636181803473e-11dd, 1375068759e64dd, 4288653538125413e75dd, 4288653538125414e75dd },
+	{ 3636181803473e-11dd, 1375068759e64dd, -4288653538125412e75dd, -4288653538125411e75dd },
+	{ 3636181803473e-11dd, 1375068759e64dd, -4288653538125413e75dd, -4288653538125412e75dd },
+	{ -3636181803473e-11dd, 1375068759e64dd, 4288653538125412e75dd, 4288653538125411e75dd },
+	{ -3636181803473e-11dd, 1375068759e64dd, 4288653538125413e75dd, 4288653538125412e75dd },
+	{ -3636181803473e-11dd, 1375068759e64dd, -4288653538125412e75dd, -4288653538125413e75dd },
+	{ -3636181803473e-11dd, 1375068759e64dd, -4288653538125413e75dd, -4288653538125414e75dd },
+	{ 5931600634649e-9dd, 842942792e129dd, 8536466612231130e142dd, 8536466612231131e142dd },
+	{ 5931600634649e-9dd, 842942792e129dd, 8536466612231131e142dd, 8536466612231132e142dd },
+	{ 5931600634649e-9dd, 842942792e129dd, -8536466612231130e142dd, -8536466612231129e142dd },
+	{ 5931600634649e-9dd, 842942792e129dd, -8536466612231131e142dd, -8536466612231130e142dd },
+	{ -5931600634649e-9dd, 842942792e129dd, 8536466612231130e142dd, 8536466612231129e142dd },
+	{ -5931600634649e-9dd, 842942792e129dd, 8536466612231131e142dd, 8536466612231130e142dd },
+	{ -5931600634649e-9dd, 842942792e129dd, -8536466612231130e142dd, -8536466612231131e142dd },
+	{ -5931600634649e-9dd, 842942792e129dd, -8536466612231131e142dd, -8536466612231132e142dd },
+	{ 5931600634649e36dd, 842942792e-136dd, 5222956990883570e-78dd, 5222956990883571e-78dd },
+	{ 5931600634649e36dd, 842942792e-136dd, 5222956990883571e-78dd, 5222956990883572e-78dd },
+	{ 5931600634649e36dd, 842942792e-136dd, -5222956990883570e-78dd, -5222956990883569e-78dd },
+	{ 5931600634649e36dd, 842942792e-136dd, -5222956990883571e-78dd, -5222956990883570e-78dd },
+	{ -5931600634649e36dd, 842942792e-136dd, 5222956990883570e-78dd, 5222956990883569e-78dd },
+	{ -5931600634649e36dd, 842942792e-136dd, 5222956990883571e-78dd, 5222956990883570e-78dd },
+	{ -5931600634649e36dd, 842942792e-136dd, -5222956990883570e-78dd, -5222956990883571e-78dd },
+	{ -5931600634649e36dd, 842942792e-136dd, -5222956990883571e-78dd, -5222956990883572e-78dd },
+	{ 5931600634649e40dd, 842942792e10dd, 6492589426180612e72dd, 6492589426180613e72dd },
+	{ 5931600634649e40dd, 842942792e10dd, 6492589426180613e72dd, 6492589426180614e72dd },
+	{ 5931600634649e40dd, 842942792e10dd, -6492589426180612e72dd, -6492589426180611e72dd },
+	{ 5931600634649e40dd, 842942792e10dd, -6492589426180613e72dd, -6492589426180612e72dd },
+	{ -5931600634649e40dd, 842942792e10dd, 6492589426180612e72dd, 6492589426180611e72dd },
+	{ -5931600634649e40dd, 842942792e10dd, 6492589426180613e72dd, 6492589426180612e72dd },
+	{ -5931600634649e40dd, 842942792e10dd, -6492589426180612e72dd, -6492589426180613e72dd },
+	{ -5931600634649e40dd, 842942792e10dd, -6492589426180613e72dd, -6492589426180614e72dd },
+	{ 77880133229e-49dd, 64201225559e139dd, 4269596644502516e112dd, 4269596644502517e112dd },
+	{ 77880133229e-49dd, 64201225559e139dd, 4269596644502517e112dd, 4269596644502518e112dd },
+	{ 77880133229e-49dd, 64201225559e139dd, -4269596644502516e112dd, -4269596644502515e112dd },
+	{ 77880133229e-49dd, 64201225559e139dd, -4269596644502517e112dd, -4269596644502516e112dd },
+	{ -77880133229e-49dd, 64201225559e139dd, 4269596644502516e112dd, 4269596644502515e112dd },
+	{ -77880133229e-49dd, 64201225559e139dd, 4269596644502517e112dd, 4269596644502516e112dd },
+	{ -77880133229e-49dd, 64201225559e139dd, -4269596644502516e112dd, -4269596644502517e112dd },
+	{ -77880133229e-49dd, 64201225559e139dd, -4269596644502517e112dd, -4269596644502518e112dd },
+	{ 77880133229e-18dd, 64201225559e50dd, 6006420277777120e54dd, 6006420277777121e54dd },
+	{ 77880133229e-18dd, 64201225559e50dd, 6006420277777121e54dd, 6006420277777122e54dd },
+	{ 77880133229e-18dd, 64201225559e50dd, -6006420277777120e54dd, -6006420277777119e54dd },
+	{ 77880133229e-18dd, 64201225559e50dd, -6006420277777121e54dd, -6006420277777120e54dd },
+	{ -77880133229e-18dd, 64201225559e50dd, 6006420277777120e54dd, 6006420277777119e54dd },
+	{ -77880133229e-18dd, 64201225559e50dd, 6006420277777121e54dd, 6006420277777120e54dd },
+	{ -77880133229e-18dd, 64201225559e50dd, -6006420277777120e54dd, -6006420277777121e54dd },
+	{ -77880133229e-18dd, 64201225559e50dd, -6006420277777121e54dd, -6006420277777122e54dd },
+	{ 77880133229e46dd, 64201225559e-28dd, 3223791170245804e40dd, 3223791170245805e40dd },
+	{ 77880133229e46dd, 64201225559e-28dd, 3223791170245805e40dd, 3223791170245806e40dd },
+	{ 77880133229e46dd, 64201225559e-28dd, -3223791170245804e40dd, -3223791170245803e40dd },
+	{ 77880133229e46dd, 64201225559e-28dd, -3223791170245805e40dd, -3223791170245804e40dd },
+	{ -77880133229e46dd, 64201225559e-28dd, 3223791170245804e40dd, 3223791170245803e40dd },
+	{ -77880133229e46dd, 64201225559e-28dd, 3223791170245805e40dd, 3223791170245804e40dd },
+	{ -77880133229e46dd, 64201225559e-28dd, -3223791170245804e40dd, -3223791170245805e40dd },
+	{ -77880133229e46dd, 64201225559e-28dd, -3223791170245805e40dd, -3223791170245806e40dd },
+	{ 2e0dd, 3e0dd, 4e0dd, 10e0dd },
+	{ 25e-1dd, 4e0dd, 5e-1dd, 105e-1dd },
+	{ 100e0dd, 100e0dd, -1e0dd, 9999e0dd },
+	{ 1e5dd, 1e5dd, 1e-5dd, 1000000000000001e-5dd },
+	{ 7e0dd, 1e10dd, 3e-3dd, 70000000000003e-3dd },
+	{ -1e3dd, 1e3dd, 1e6dd, 0e6dd },
+	{ 4999999999999999e-200dd, 2e-200dd, -39204e-398dd, 99999999960796e-398dd },
+	{ -4999999999999999e-200dd, 2e-200dd, -37849135810e-398dd, -100037849135810e-398dd },
+	{ 4999999999999999e-200dd, 2e-199dd, 1000000000000001e-398dd, 2000000000000001e-398dd },
+	{ -4999999999999999e-200dd, 2e-199dd, -92518e-396dd, -1000000009251800e-398dd },
+	{ 4999999999999999e-199dd, 2e-199dd, -78069684733e369dd, -7806968473300000e364dd },
+	{ -4999999999999999e-199dd, 2e-199dd, 601581992238055e-398dd, -9398418007761943e-398dd },
+	{ 4999999999999999e-199dd, 2e-198dd, 0e0dd, 9999999999999998e-397dd },
+	{ -4999999999999999e-199dd, 2e-198dd, 10e369dd, 1000000000000000e355dd },
+	{ 4999999999999999e183dd, 2e184dd, 1e369dd, 1000000000000010e368dd },
+	{ -4999999999999999e183dd, 2e184dd, 98492586110e-398dd, -9999999999999998e367dd },
+	{ 4999999999999999e184dd, 2e184dd, -9999999999999998e368dd, 0e368dd },
+	{ -4999999999999999e184dd, 2e184dd, 0e0dd, -9999999999999998e368dd },
+	{ 4999999999999999e184dd, 2e185dd, 0e0dd, 9999999999999998e369dd },
+	{ -4999999999999999e184dd, 2e185dd, -5e369dd, NINF },
+	{ 4999999999999999e185dd, 2e185dd, -9999999999999999e369dd, PINF },
+	{ -4999999999999999e185dd, 2e185dd, 6734488e-398dd, NINF },
+	{ 4999999999999999e185dd, 2e186dd, 5000000000000000e369dd, PINF },
+	{ -4999999999999999e185dd, 2e186dd, 1e369dd, NINF },
+	{ 3333333333333333e-200dd, 3e-200dd, -11e-398dd, 99999999999989e-398dd },
+	{ -3333333333333333e-200dd, 3e-200dd, -5970e-397dd, -100000000059700e-398dd },
+	{ 3333333333333333e-200dd, 3e-199dd, 999999999999999e369dd, 9999999999999990e368dd },
+	{ -3333333333333333e-200dd, 3e-199dd, 4e369dd, 4000000000000000e354dd },
+	{ 3333333333333333e-199dd, 3e-199dd, -5956369391e-398dd, 9999994043630608e-398dd },
+	{ -3333333333333333e-199dd, 3e-199dd, -6411393753335534e-395dd, -6421393753335534e-395dd },
+	{ 3333333333333333e-199dd, 3e-198dd, 4999999999999999e-398dd, 1050000000000000e-396dd },
+	{ -3333333333333333e-199dd, 3e-198dd, 9999999999999999e-397dd, 0e-397dd },
+	{ 3333333333333333e183dd, 3e184dd, 14340520e369dd, 1000000143405200e368dd },
+	{ -3333333333333333e183dd, 3e184dd, 71148067e-398dd, -9999999999999999e367dd },
+	{ 3333333333333333e184dd, 3e184dd, -5000000000000000e-398dd, 9999999999999999e368dd },
+	{ -3333333333333333e184dd, 3e184dd, -75003e369dd, -1000000000075003e369dd },
+	{ 3333333333333333e184dd, 3e185dd, 0e0dd, 9999999999999999e369dd },
+	{ -3333333333333333e184dd, 3e185dd, 4638370081033209e-398dd, -9999999999999999e369dd },
+	{ 3333333333333333e185dd, 3e185dd, 5000000000000001e369dd, PINF },
+	{ -3333333333333333e185dd, 3e185dd, 1220639614e-398dd, NINF },
+	{ 3333333333333333e185dd, 3e186dd, 0e0dd, PINF },
+	{ -3333333333333333e185dd, 3e186dd, -9015765e369dd, NINF },
+	{ 5000000000000000e-200dd, 2e-200dd, -71363e369dd, -7136300000000000e358dd },
+	{ -5000000000000000e-200dd, 2e-200dd, 31499882171e-398dd, -99968500117829e-398dd },
+	{ 5000000000000000e-200dd, 2e-199dd, 1539125253970e-398dd, 1001539125253970e-398dd },
+	{ -5000000000000000e-200dd, 2e-199dd, 600553576414008e-398dd, -399446423585992e-398dd },
+	{ 5000000000000000e-199dd, 2e-199dd, 4999999999999999e-398dd, 1500000000000000e-397dd },
+	{ -5000000000000000e-199dd, 2e-199dd, 85877412e-398dd, -9999999914122588e-398dd },
+	{ 5000000000000000e-199dd, 2e-198dd, 4242545160416562e369dd, 4242545160416562e369dd },
+	{ -5000000000000000e-199dd, 2e-198dd, 50e-398dd, -9999999999999995e-397dd },
+	{ 5000000000000000e183dd, 2e184dd, -72e367dd, 9999999999999928e367dd },
+	{ -5000000000000000e183dd, 2e184dd, 1899914675505e366dd, -9999810008532450e367dd },
+	{ 5000000000000000e184dd, 2e184dd, 4346782284e368dd, 1000000434678228e369dd },
+	{ -5000000000000000e184dd, 2e184dd, -202139961e369dd, -1000000202139961e369dd },
+	{ 5000000000000000e184dd, 2e185dd, 15374130417e369dd, PINF },
+	{ -5000000000000000e184dd, 2e185dd, -9e369dd, NINF },
+	{ 5000000000000000e185dd, 2e185dd, 79390e369dd, PINF },
+	{ -5000000000000000e185dd, 2e185dd, -5000000000000001e367dd, NINF },
+	{ 5000000000000000e185dd, 2e186dd, -868855418481370e-398dd, PINF },
+	{ -5000000000000000e185dd, 2e186dd, 948e369dd, NINF },
+	{ 3333333333333334e-200dd, 3e-200dd, -5395746951475608e369dd, -5395746951475608e369dd },
+	{ -3333333333333334e-200dd, 3e-200dd, -55649169e-398dd, -100000055649169e-398dd },
+	{ 3333333333333334e-200dd, 3e-199dd, 4118255093e-398dd, 1000004118255093e-398dd },
+	{ -3333333333333334e-200dd, 3e-199dd, -520068265177745e-396dd, -5300682651777450e-397dd },
+	{ 3333333333333334e-199dd, 3e-199dd, -15e-398dd, 9999999999999987e-398dd },
+	{ -3333333333333334e-199dd, 3e-199dd, -4999999999999999e369dd, -4999999999999999e369dd },
+	{ 3333333333333334e-199dd, 3e-198dd, 7790398133353174e-397dd, 1779039813335318e-396dd },
+	{ -3333333333333334e-199dd, 3e-198dd, -48488973689e369dd, -4848897368900000e364dd },
+	{ 3333333333333334e183dd, 3e184dd, -6842e365dd, 9999999999999934e367dd },
+	{ -3333333333333334e183dd, 3e184dd, -9999999999999998e369dd, NINF },
+	{ 3333333333333334e184dd, 3e184dd, 0e0dd, 1000000000000000e369dd },
+	{ -3333333333333334e184dd, 3e184dd, -4999999999999999e-398dd, -1000000000000000e369dd },
+	{ 3333333333333334e184dd, 3e185dd, 50e369dd, PINF },
+	{ -3333333333333334e184dd, 3e185dd, -6710984e369dd, NINF },
+	{ 3333333333333334e185dd, 3e185dd, 0e0dd, PINF },
+	{ -3333333333333334e185dd, 3e185dd, 720313e369dd, NINF },
+	{ 3333333333333334e185dd, 3e186dd, -1000000000000000e369dd, PINF },
+	{ -3333333333333334e185dd, 3e186dd, -795025e369dd, NINF },
+	{ 99999999e-200dd, 100000001e-200dd, -783987795616484e369dd, -7839877956164840e368dd },
+	{ -99999999e-200dd, 100000001e-200dd, -6589952540e-397dd, -100065899525400e-398dd },
+	{ 99999999e-200dd, 100000001e-199dd, 0e0dd, 1000000000000000e-398dd },
+	{ -99999999e-200dd, 100000001e-199dd, 7897e-398dd, -999999999992103e-398dd },
+	{ 99999999e-199dd, 100000001e-199dd, 7258283e-397dd, 1000000007258283e-397dd },
+	{ -99999999e-199dd, 100000001e-199dd, 9814993e-395dd, -9999990185006999e-398dd },
+	{ 99999999e-199dd, 100000001e-198dd, 443414287597e-395dd, 1004434142875970e-396dd },
+	{ -99999999e-199dd, 100000001e-198dd, 0e0dd, -9999999999999999e-397dd },
+	{ 99999999e183dd, 100000001e184dd, -1000000000000000e-398dd, 9999999999999999e367dd },
+	{ -99999999e183dd, 100000001e184dd, 9999999999999999e367dd, 0e367dd },
+	{ 99999999e184dd, 100000001e184dd, 69842659352e369dd, 1000069842659352e369dd },
+	{ -99999999e184dd, 100000001e184dd, -33045e368dd, -1000000000003304e369dd },
+	{ 99999999e184dd, 100000001e185dd, -9999999999999999e369dd, 0e369dd },
+	{ -99999999e184dd, 100000001e185dd, 6464038132189817e368dd, -9353596186781017e369dd },
+	{ 99999999e185dd, 100000001e185dd, -529680115360441e-398dd, PINF },
+	{ -99999999e185dd, 100000001e185dd, -81225125708e-398dd, NINF },
+	{ 99999999e185dd, 100000001e186dd, -9e369dd, PINF },
+	{ -99999999e185dd, 100000001e186dd, 0e0dd, NINF },
+	{ 100000000e-200dd, 100000000e-200dd, 99e-398dd, 100000000000099e-398dd },
+	{ -100000000e-200dd, 100000000e-200dd, -99e-398dd, -100000000000099e-398dd },
+	{ 100000000e-200dd, 100000000e-199dd, 0e0dd, 1000000000000000e-398dd },
+	{ -100000000e-200dd, 100000000e-199dd, 1e-398dd, -999999999999999e-398dd },
+	{ 100000000e-199dd, 100000000e-199dd, -478718570e-398dd, 9999999521281430e-398dd },
+	{ -100000000e-199dd, 100000000e-199dd, 0e0dd, -1000000000000000e-397dd },
+	{ 100000000e-199dd, 100000000e-198dd, 134e-398dd, 1000000000000001e-396dd },
+	{ -100000000e-199dd, 100000000e-198dd, -286231426630761e-398dd, -1002862314266308e-396dd },
+	{ 100000000e183dd, 100000000e184dd, 8e367dd, 1000000000000001e368dd },
+	{ -100000000e183dd, 100000000e184dd, 738969353e-398dd, -1000000000000000e368dd },
+	{ 100000000e184dd, 100000000e184dd, 882452618380e369dd, 1000882452618380e369dd },
+	{ -100000000e184dd, 100000000e184dd, 0e0dd, -1000000000000000e369dd },
+	{ 100000000e184dd, 100000000e185dd, 308121585716720e369dd, PINF },
+	{ -100000000e184dd, 100000000e185dd, 1141e369dd, -9999999999998859e369dd },
+	{ 100000000e185dd, 100000000e185dd, 6749357627328e369dd, PINF },
+	{ -100000000e185dd, 100000000e185dd, 358677436e369dd, NINF },
+	{ 100000000e185dd, 100000000e186dd, 0e0dd, PINF },
+	{ -100000000e185dd, 100000000e186dd, 26388e369dd, NINF },
+	{ 100000000e-200dd, 100000001e-200dd, 0e0dd, 100000001000000e-398dd },
+	{ -100000000e-200dd, 100000001e-200dd, 0e0dd, -100000001000000e-398dd },
+	{ 100000000e-200dd, 100000001e-199dd, 0e0dd, 1000000010000000e-398dd },
+	{ -100000000e-200dd, 100000001e-199dd, 661069616744826e-398dd, -338930393255174e-398dd },
+	{ 100000000e-199dd, 100000001e-199dd, 102453690084e-398dd, 1000010255369008e-397dd },
+	{ -100000000e-199dd, 100000001e-199dd, -1000000000000000e-398dd, -1100000010000000e-397dd },
+	{ 100000000e-199dd, 100000001e-198dd, 3082e-394dd, 1000000010308200e-396dd },
+	{ -100000000e-199dd, 100000001e-198dd, 0e0dd, -1000000010000000e-396dd },
+	{ 100000000e183dd, 100000001e184dd, -7555134e367dd, 1000000009244487e368dd },
+	{ -100000000e183dd, 100000001e184dd, -7690e367dd, -1000000010000769e368dd },
+	{ 100000000e184dd, 100000001e184dd, 95e369dd, 1000000010000095e369dd },
+	{ -100000000e184dd, 100000001e184dd, 163e368dd, -1000000009999984e369dd },
+	{ 100000000e184dd, 100000001e185dd, 50e369dd, PINF },
+	{ -100000000e184dd, 100000001e185dd, -607022632e369dd, NINF },
+	{ 100000000e185dd, 100000001e185dd, 225010251e368dd, PINF },
+	{ -100000000e185dd, 100000001e185dd, -274866e-398dd, NINF },
+	{ 100000000e185dd, 100000001e186dd, -583605e369dd, PINF },
+	{ -100000000e185dd, 100000001e186dd, -8878314762200e369dd, NINF },
+	{ 999999999999999e-200dd, 10e-200dd, 98724e-398dd, 100000000098724e-398dd },
+	{ -999999999999999e-200dd, 10e-200dd, 0e0dd, -100000000000000e-398dd },
+	{ 999999999999999e-200dd, 10e-199dd, 99e369dd, 9900000000000000e355dd },
+	{ -999999999999999e-200dd, 10e-199dd, 9999999999999998e-398dd, 8999999999999999e-398dd },
+	{ 999999999999999e-199dd, 10e-199dd, 0e0dd, 9999999999999990e-398dd },
+	{ -999999999999999e-199dd, 10e-199dd, 0e0dd, -9999999999999990e-398dd },
+	{ 999999999999999e-199dd, 10e-198dd, 4183778359159e369dd, 4183778359159000e366dd },
+	{ -999999999999999e-199dd, 10e-198dd, 11750276985e369dd, 1175027698500000e364dd },
+	{ 999999999999999e183dd, 10e184dd, -104728497626e364dd, 9999999895271492e367dd },
+	{ -999999999999999e183dd, 10e184dd, -9e367dd, -9999999999999999e367dd },
+	{ 999999999999999e184dd, 10e184dd, 15990015053009e369dd, 1015990015053008e369dd },
+	{ -999999999999999e184dd, 10e184dd, 0e0dd, -9999999999999990e368dd },
+	{ 999999999999999e184dd, 10e185dd, -5000000000000000e-398dd, 9999999999999990e369dd },
+	{ -999999999999999e184dd, 10e185dd, -9999999999999998e369dd, NINF },
+	{ 999999999999999e185dd, 10e185dd, 228203543e369dd, PINF },
+	{ -999999999999999e185dd, 10e185dd, 7e369dd, NINF },
+	{ 999999999999999e185dd, 10e186dd, -41e369dd, PINF },
+	{ -999999999999999e185dd, 10e186dd, 405314882e369dd, NINF },
+	{ 1000000000000000e-200dd, 10e-200dd, 1000000000000000e-398dd, 1100000000000000e-398dd },
+	{ -1000000000000000e-200dd, 10e-200dd, 0e0dd, -100000000000000e-398dd },
+	{ 1000000000000000e-200dd, 10e-199dd, 9999999999999999e369dd, 9999999999999999e369dd },
+	{ -1000000000000000e-200dd, 10e-199dd, 1e-398dd, -999999999999999e-398dd },
+	{ 1000000000000000e-199dd, 10e-199dd, 1295438e-398dd, 1000000000129544e-397dd },
+	{ -1000000000000000e-199dd, 10e-199dd, 2903850758094806e-398dd, -7096149241905194e-398dd },
+	{ 1000000000000000e-199dd, 10e-198dd, 108e-398dd, 1000000000000001e-396dd },
+	{ -1000000000000000e-199dd, 10e-198dd, 3678014013083e-398dd, -9999632198598692e-397dd },
+	{ 1000000000000000e183dd, 10e184dd, 15e366dd, 1000000000000000e368dd },
+	{ -1000000000000000e183dd, 10e184dd, -982994357180471e369dd, -1082994357180471e369dd },
+	{ 1000000000000000e184dd, 10e184dd, -9999999999999999e368dd, 1e368dd },
+	{ -1000000000000000e184dd, 10e184dd, -2e367dd, -1000000000000000e369dd },
+	{ 1000000000000000e184dd, 10e185dd, 0e0dd, PINF },
+	{ -1000000000000000e184dd, 10e185dd, -5000000000000001e369dd, NINF },
+	{ 1000000000000000e185dd, 10e185dd, -95704553570e367dd, PINF },
+	{ -1000000000000000e185dd, 10e185dd, -899435697660e-398dd, NINF },
+	{ 1000000000000000e185dd, 10e186dd, 573679456985993e369dd, PINF },
+	{ -1000000000000000e185dd, 10e186dd, 62311767e369dd, NINF },
+	{ 1000000000000000e-200dd, 9e-200dd, -5e-398dd, 89999999999995e-398dd },
+	{ -1000000000000000e-200dd, 9e-200dd, 0e0dd, -90000000000000e-398dd },
+	{ 1000000000000000e-200dd, 9e-199dd, -316987166286749e-398dd, 583012833713251e-398dd },
+	{ -1000000000000000e-200dd, 9e-199dd, 1e-398dd, -899999999999999e-398dd },
+	{ 1000000000000000e-199dd, 9e-199dd, 5550901865522e-398dd, 9005550901865522e-398dd },
+	{ -1000000000000000e-199dd, 9e-199dd, 0e0dd, -9000000000000000e-398dd },
+	{ 1000000000000000e-199dd, 9e-198dd, -36136797e-398dd, 8999999996386320e-397dd },
+	{ -1000000000000000e-199dd, 9e-198dd, -9999999999999999e-398dd, -1000000000000000e-396dd },
+	{ 1000000000000000e183dd, 9e184dd, -9000000000000000e367dd, 0e367dd },
+	{ -1000000000000000e183dd, 9e184dd, 0e0dd, -9000000000000000e367dd },
+	{ 1000000000000000e184dd, 9e184dd, -835717846e-398dd, 9000000000000000e368dd },
+	{ -1000000000000000e184dd, 9e184dd, 1e369dd, -8999999999999990e368dd },
+	{ 1000000000000000e184dd, 9e185dd, 748825634e369dd, 9000000748825634e369dd },
+	{ -1000000000000000e184dd, 9e185dd, -50e369dd, -9000000000000050e369dd },
+	{ 1000000000000000e185dd, 9e185dd, -258560e369dd, PINF },
+	{ -1000000000000000e185dd, 9e185dd, 0e0dd, NINF },
+	{ 1000000000000000e185dd, 9e186dd, -956205469e369dd, PINF },
+	{ -1000000000000000e185dd, 9e186dd, 0e0dd, NINF },
+	{ 9999999999999999e-200dd, 1e-200dd, 0e0dd, 100000000000000e-398dd },
+	{ -9999999999999999e-200dd, 1e-200dd, -5089972128806039e-398dd, -5189972128806039e-398dd },
+	{ 9999999999999999e-200dd, 1e-199dd, 999999999999999e-398dd, 1999999999999999e-398dd },
+	{ -9999999999999999e-200dd, 1e-199dd, 0e0dd, -1000000000000000e-398dd },
+	{ 9999999999999999e-199dd, 1e-199dd, -9999999999999999e-398dd, 0e-398dd },
+	{ -9999999999999999e-199dd, 1e-199dd, 9999999999999999e-398dd, 0e-398dd },
+	{ 9999999999999999e-199dd, 1e-198dd, 99665e-398dd, 1000000000000997e-396dd },
+	{ -9999999999999999e-199dd, 1e-198dd, -39453891471e-394dd, -1003945389147100e-396dd },
+	{ 9999999999999999e183dd, 1e184dd, 1e365dd, 9999999999999999e367dd },
+	{ -9999999999999999e183dd, 1e184dd, -2e369dd, -1000000000000020e368dd },
+	{ 9999999999999999e184dd, 1e184dd, -196461075e365dd, 9999999999803538e368dd },
+	{ -9999999999999999e184dd, 1e184dd, 4460825483293638e369dd, 3460825483293638e369dd },
+	{ 9999999999999999e184dd, 1e185dd, -937503644e-398dd, 9999999999999999e369dd },
+	{ -9999999999999999e184dd, 1e185dd, 754436827601e369dd, -9999245563172398e369dd },
+	{ 9999999999999999e185dd, 1e185dd, -98713424624e369dd, PINF },
+	{ -9999999999999999e185dd, 1e185dd, -588333120e369dd, NINF },
+	{ 9999999999999999e185dd, 1e186dd, 779494461108273e369dd, PINF },
+	{ -9999999999999999e185dd, 1e186dd, -418411003747e-398dd, NINF },
+	{ 1e-200dd, 9999999999999999e-200dd, 10e369dd, 1000000000000000e355dd },
+	{ -1e-200dd, 9999999999999999e-200dd, -226058895652e-398dd, -100226058895652e-398dd },
+	{ 1e-200dd, 9999999999999999e-199dd, 1000000000000000e-398dd, 2000000000000000e-398dd },
+	{ -1e-200dd, 9999999999999999e-199dd, -631787431735420e-398dd, -1631787431735420e-398dd },
+	{ 1e-199dd, 9999999999999999e-199dd, 95e-397dd, 1000000000000095e-397dd },
+	{ -1e-199dd, 9999999999999999e-199dd, 10e-398dd, -9999999999999989e-398dd },
+	{ 1e-199dd, 9999999999999999e-198dd, -59859e-396dd, 9999999999401409e-397dd },
+	{ -1e-199dd, 9999999999999999e-198dd, 9999999999999999e-397dd, 0e-397dd },
+	{ 1e183dd, 9999999999999999e184dd, 187522e-398dd, 9999999999999999e367dd },
+	{ -1e183dd, 9999999999999999e184dd, 9999999999999999e367dd, 0e367dd },
+	{ 1e184dd, 9999999999999999e184dd, 0e0dd, 9999999999999999e368dd },
+	{ -1e184dd, 9999999999999999e184dd, -83964471372e369dd, -1000083964471372e369dd },
+	{ 1e184dd, 9999999999999999e185dd, -47782437403e369dd, 9999952217562596e369dd },
+	{ -1e184dd, 9999999999999999e185dd, 217983558282130e369dd, -9782016441717869e369dd },
+	{ 1e185dd, 9999999999999999e185dd, 50e369dd, PINF },
+	{ -1e185dd, 9999999999999999e185dd, 0e0dd, NINF },
+	{ 1e185dd, 9999999999999999e186dd, 0e0dd, PINF },
+	{ -1e185dd, 9999999999999999e186dd, 8491024e369dd, NINF },
+	{ 2e-200dd, 5000000000000001e-200dd, -3075835561e-398dd, 99996924164439e-398dd },
+	{ -2e-200dd, 5000000000000001e-200dd, 26914e-397dd, -99999999730860e-398dd },
+	{ 2e-200dd, 5000000000000001e-199dd, 0e0dd, 1000000000000000e-398dd },
+	{ -2e-200dd, 5000000000000001e-199dd, 375291357e-398dd, -999999624708643e-398dd },
+	{ 2e-199dd, 5000000000000001e-199dd, 0e0dd, 1000000000000000e-397dd },
+	{ -2e-199dd, 5000000000000001e-199dd, 2e369dd, 2000000000000000e354dd },
+	{ 2e-199dd, 5000000000000001e-198dd, 8831e-397dd, 1000000000000883e-396dd },
+	{ -2e-199dd, 5000000000000001e-198dd, -956e-398dd, -1000000000000010e-396dd },
+	{ 2e183dd, 5000000000000001e184dd, 0e0dd, 1000000000000000e368dd },
+	{ -2e183dd, 5000000000000001e184dd, -37645993805e367dd, -1000003764599381e368dd },
+	{ 2e184dd, 5000000000000001e184dd, -10e368dd, 9999999999999992e368dd },
+	{ -2e184dd, 5000000000000001e184dd, 1782288e366dd, -9999999999982179e368dd },
+	{ 2e184dd, 5000000000000001e185dd, 97498e-398dd, PINF },
+	{ -2e184dd, 5000000000000001e185dd, 2257315414087e369dd, -9997742684585915e369dd },
+	{ 2e185dd, 5000000000000001e185dd, 0e0dd, PINF },
+	{ -2e185dd, 5000000000000001e185dd, 0e0dd, NINF },
+	{ 2e185dd, 5000000000000001e186dd, 1492875004257771e369dd, PINF },
+	{ -2e185dd, 5000000000000001e186dd, -50e369dd, NINF },
+	{ 7e-200dd, 1428571428571428e-200dd, 0e0dd, 100000000000000e-398dd },
+	{ -7e-200dd, 1428571428571428e-200dd, 3088983220e-398dd, -99996911016780e-398dd },
+	{ 7e-200dd, 1428571428571428e-199dd, 0e0dd, 1000000000000000e-398dd },
+	{ -7e-200dd, 1428571428571428e-199dd, -136116589790e-396dd, -1013611658979000e-398dd },
+	{ 7e-199dd, 1428571428571428e-199dd, 0e0dd, 9999999999999996e-398dd },
+	{ -7e-199dd, 1428571428571428e-199dd, -2e-398dd, -9999999999999998e-398dd },
+	{ 7e-199dd, 1428571428571428e-198dd, -2167235613e-398dd, 9999999783276435e-397dd },
+	{ -7e-199dd, 1428571428571428e-198dd, -47290272e-398dd, -1000000000472902e-396dd },
+	{ 7e183dd, 1428571428571428e184dd, 0e0dd, 9999999999999996e367dd },
+	{ -7e183dd, 1428571428571428e184dd, -5369095246e369dd, -1000053690952460e368dd },
+	{ 7e184dd, 1428571428571428e184dd, -38013e-398dd, 9999999999999996e368dd },
+	{ -7e184dd, 1428571428571428e184dd, -67e365dd, -9999999999999996e368dd },
+	{ 7e184dd, 1428571428571428e185dd, 0e0dd, 9999999999999996e369dd },
+	{ -7e184dd, 1428571428571428e185dd, 42e369dd, -9999999999999954e369dd },
+	{ 7e185dd, 1428571428571428e185dd, -91745996e369dd, PINF },
+	{ -7e185dd, 1428571428571428e185dd, 9999999999999999e-398dd, NINF },
+	{ 7e185dd, 1428571428571428e186dd, 432915822272e369dd, PINF },
+	{ -7e185dd, 1428571428571428e186dd, 0e0dd, NINF },
+	{ 7e-200dd, 1428571428571429e-200dd, -10e-398dd, 99999999999990e-398dd },
+	{ -7e-200dd, 1428571428571429e-200dd, -818964e-398dd, -100000000818964e-398dd },
+	{ 7e-200dd, 1428571428571429e-199dd, 1e-398dd, 1000000000000001e-398dd },
+	{ -7e-200dd, 1428571428571429e-199dd, 9719449e-398dd, -999999990280551e-398dd },
+	{ 7e-199dd, 1428571428571429e-199dd, -4999999999999999e-398dd, 5000000000000004e-398dd },
+	{ -7e-199dd, 1428571428571429e-199dd, -80040150626e-398dd, -1000008004015063e-397dd },
+	{ 7e-199dd, 1428571428571429e-198dd, -9999999999999999e-398dd, 9000000000000003e-397dd },
+	{ -7e-199dd, 1428571428571429e-198dd, 10e369dd, 1000000000000000e355dd },
+	{ 7e183dd, 1428571428571429e184dd, 1e-398dd, 1000000000000000e368dd },
+	{ -7e183dd, 1428571428571429e184dd, 4050384356e369dd, -9999594961564403e367dd },
+	{ 7e184dd, 1428571428571429e184dd, 15e369dd, 1000000000000015e369dd },
+	{ -7e184dd, 1428571428571429e184dd, 0e0dd, -1000000000000000e369dd },
+	{ 7e184dd, 1428571428571429e185dd, 9999999999999999e368dd, PINF },
+	{ -7e184dd, 1428571428571429e185dd, -918118287e-398dd, NINF },
+	{ 7e185dd, 1428571428571429e185dd, 0e0dd, PINF },
+	{ -7e185dd, 1428571428571429e185dd, 54028767754622e369dd, NINF },
+	{ 7e185dd, 1428571428571429e186dd, -98e-398dd, PINF },
+	{ -7e185dd, 1428571428571429e186dd, -81e369dd, NINF },
+	{ 9653228401044908e369dd, 1581e-3dd, -9999999999999999e369dd, 5261754102052001e369dd },
+	{ -4288396496648801e369dd, -1155e-3dd, -3764354444758318e369dd, 1188743508871047e369dd },
+	{ -7847786992652799e369dd, -1276e-3dd, -9683321587938347e369dd, 3304546146866245e368dd },
+	{ -8559496440064565e369dd, -1573e-3dd, -8091916828033158e369dd, 5372171072188403e369dd },
+	{ -8532806966586419e369dd, 1246e-3dd, 9037095858311676e369dd, -1594781622055002e369dd },
+	{ 8955549992241489e369dd, -1632e-3dd, 9999999999999999e369dd, -4615457587338111e369dd },
+	{ 7927828085565015e369dd, -1994e-3dd, 9999999999999999e369dd, -5808089202616641e369dd },
+	{ 8683448343555249e369dd, -1514e-3dd, 8006365142414872e369dd, -5140375649727775e369dd },
+	{ -8450552529081497e369dd, 1393e-3dd, 7910528420263073e369dd, -3861091252747452e369dd },
+	{ 8355666590750982e369dd, 1621e-3dd, -9999999999999999e369dd, 3544535543607343e369dd },
+	{ -6434024499380998e369dd, -1733e-3dd, -8797479756910116e369dd, 2352684700517154e369dd },
+	{ -9649397354692919e369dd, 1596e-3dd, 9999999999999999e369dd, -5400438178089900e369dd },
+	{ -5870881370773386e369dd, 1810e-3dd, 7406527810926581e369dd, -3219767470173248e369dd },
+	{ 8519551340831771e369dd, 1442e-3dd, -8415357227933398e369dd, 3869835805546016e369dd },
+	{ -6976429312781167e369dd, 1233e-3dd, 5651472834127081e369dd, -2950464508532098e369dd },
+	{ 4228708633121331e369dd, 1625e-3dd, -4356627069273251e369dd, 2515024459548912e369dd },
+	{ 8834473442619951e369dd, 1607e-3dd, -9999999999999999e369dd, 4196998822290262e369dd },
+	{ 7028294111498825e369dd, -1883e-3dd, 9999999999999999e369dd, -3234277811952288e369dd },
+	{ 7956554108224325e369dd, 1706e-3dd, -9999999999999999e369dd, 3573881308630699e369dd },
+	{ -7831532147234101e369dd, -1656e-3dd, -9999999999999999e369dd, 2969017235819672e369dd },
+	{ -7740698031954155e369dd, 1148e-3dd, 6966875931095762e369dd, -1919445409587608e369dd },
+	{ -4088458441151400e369dd, 1355e-3dd, 3955460888060745e369dd, -1584400299699402e369dd },
+	{ -4893540160198946e369dd, 1929e-3dd, 8958217381603555e369dd, -4814215874202118e368dd },
+	{ 7292267594861557e369dd, 1101e-3dd, -5796783941042539e369dd, 2232002680900035e369dd },
+	{ -8773344140707704e369dd, -1572e-3dd, -8371560072439854e369dd, 5420136916752657e369dd },
+	{ -8312125797192497e369dd, -1932e-3dd, -9999999999999999e369dd, 6059027040175905e369dd },
+	{ -5190806912116619e369dd, 1596e-3dd, 7033564129145667e369dd, -1250963702592457e369dd },
+	{ -9280664162683987e369dd, -1704e-3dd, -9999999999999999e369dd, 5814251733213515e369dd },
+	{ 4010953127990430e369dd, 1650e-3dd, -4361309883720394e369dd, 2256762777463816e369dd },
+	{ 4232937470219543e369dd, 1300e-3dd, -3868481554033640e369dd, 1634337157251766e369dd },
+	{ -6504857274878057e369dd, -1598e-3dd, -8336599064054618e369dd, 2058162861200517e369dd },
+	{ 4601544393087829e369dd, -1639e-3dd, 7541931260270952e369dd, 269e366dd },
+	{ -9590021911091332e369dd, -1801e-3dd, -9999999999999999e369dd, 7271629461875490e369dd },
+	{ 8268535432567345e369dd, 1759e-3dd, -9482918694477646e369dd, 5061435131408314e369dd },
+	{ -5051432906918427e369dd, 1541e-3dd, 7644141463589193e369dd, -1401166459721030e368dd },
+	{ 5028744961755311e369dd, -1636e-3dd, 7313826787356771e369dd, -9131999700749178e368dd },
+	{ -9288466100739969e369dd, 1877e-3dd, 9999999999999999e369dd, -7434450871088923e369dd },
+	{ 7420776839989294e369dd, -1359e-3dd, 7745153837218906e369dd, -2339681888326545e369dd },
+	{ 6110730669448416e369dd, -1882e-3dd, 7785767496173599e369dd, -3714627623728320e369dd },
+	{ 5779007894463387e369dd, 1632e-3dd, -6102077551795468e369dd, 3329263331968780e369dd },
+	{ 5298259137880163e369dd, 1165e-3dd, -4870080325652378e369dd, 1302391569978012e369dd },
+	{ 6797192286409135e369dd, -1473e-3dd, 6197591563248126e369dd, -3814672674632530e369dd },
+	{ 8541927523847868e369dd, 1624e-3dd, -9999999999999999e369dd, 3872090298728939e369dd },
+	{ -7896215451621173e369dd, 1302e-3dd, 9622896676858078e369dd, -6579758411526892e368dd },
+	{ 9000188011025658e369dd, -1173e-3dd, 8456333650083411e369dd, -2100886886849686e369dd },
+	{ -9077149024460066e369dd, 1293e-3dd, 9999999999999999e369dd, -1736753688626866e369dd },
+	{ 9124542347241117e369dd, 1799e-3dd, -9999999999999999e369dd, 6415051682686770e369dd },
+	{ -8238286941227546e369dd, 1936e-3dd, 9999999999999999e369dd, -5949323518216530e369dd },
+	{ 8456202449253003e369dd, -1809e-3dd, 9999999999999999e369dd, -5297270230698683e369dd },
+	{ 7648689194482895e369dd, 1978e-3dd, -9425433802226105e369dd, 5703673424461061e369dd },
+	{ -4926214719068057e369dd, 1834e-3dd, 8429354382521172e369dd, -6053234122496445e368dd },
+	{ -8313053582187508e369dd, -1249e-3dd, -9999999999999999e369dd, 3830039241521985e368dd },
+	{ -8902374280012840e369dd, 1377e-3dd, 9402322717204081e369dd, -2856246666373600e369dd },
+	{ 5135148804892310e369dd, 1950e-3dd, -7319897863933743e369dd, 2693642305606262e369dd },
+	{ -6065264055753769e369dd, -1976e-3dd, -9999999999999999e369dd, 1984961774169449e369dd },
+	{ -7924018770116818e369dd, 1857e-3dd, 9999999999999999e369dd, -4714902856106932e369dd },
+	{ -8407090964141617e369dd, -1668e-3dd, -9999999999999999e369dd, 4023027728188218e369dd },
+	{ 7365855697260260e369dd, -1912e-3dd, 8830364590412334e369dd, -5253151502749283e369dd },
+	{ -6799890616325370e369dd, -1656e-3dd, -9999999999999999e369dd, 1260618860634814e369dd },
+	{ -7560680063285386e369dd, 1985e-3dd, 9999999999999999e369dd, -5007949925621492e369dd },
+	};
+	const _Decimal64 e = 1.000000000000001dd;  // 1 + epsilon
+	int i;
+
+	start_section ("fmaD");
+
+	set_subsection ("reference table");
+	for (i = 0; i < (int)G_N_ELEMENTS (vec); i++) {
+		_Decimal64 x = vec[i][0];
+		_Decimal64 y = vec[i][1];
+		_Decimal64 z = vec[i][2];
+		_Decimal64 want = vec[i][3];
+		_Decimal64 got = fmaD (x, y, z);
+
+		// Compare the encodings too, so that we get the exponent that
+		// IEEE 754 prescribes for exact results.  (fmaD gives zeros
+		// exponent 0, which is why zero results are only compared by
+		// value.)
+		test_true (fma_same (got, want),
+			   "vector %d: fmaD (%.16Dg, %.16Dg, %.16Dg) = %.16Dg, expected %.16Dg (same exponent: %d)",
+			   i, x, y, z, got, want, samequantumD (got, want));
+	}
+
+	set_subsection ("basics");
+	EQ (fmaD (2.dd, 3.dd, 4.dd), 10.dd);
+	EQ (fmaD (-2.dd, 3.dd, 4.dd), -2.dd);
+	EQ (fmaD (2.dd, -3.dd, -4.dd), -10.dd);
+	EQ (fmaD (0.5dd, 0.5dd, 0.25dd), 0.5dd);
+	EQ (fmaD (0.1dd, 0.1dd, 0.9dd), 0.91dd);
+	EQ (fmaD (1e200dd, 1e-200dd, 1.dd), 2.dd);
+	EQ (fmaD (123456789.dd, 987654321.dd, 1.dd), 121932631112635270.dd);
+	EQ (fmaD (5.dd, 7.dd, 0.dd), 35.dd);
+	EQ (fmaD (0.dd, 7.dd, 3.dd), 3.dd);
+	EQ (fmaD (7.dd, 0.dd, -3.dd), -3.dd);
+
+	set_subsection ("single rounding");
+	// e*e = 1 + 2e-15 + 1e-30.  Rounded to 16 digits that is
+	// 1.000000000000002, and the fused result is the exact error.
+	EQ (fmaD (e, e, -1.000000000000002dd), 1e-30dd);
+	EQ (e * e - 1.000000000000002dd, 0.dd);   // not fused: error is lost
+	EQ (fmaD (e, e, -1.dd), 2.000000000000001e-15dd);
+	EQ (fmaD (-e, e, 1.000000000000002dd), -1e-30dd);
+	// Tie in the product broken by a tiny addend, in both directions
+	EQ (fmaD (1000000000000001.dd, 5.dd, 0.dd), 5000000000000005.dd);
+	EQ (fmaD (1000000000000001.dd, 0.5dd, 0.dd), 500000000000000.5dd);
+	EQ (fmaD (3333333333333333.dd, 5.dd, 0.dd), 16666666666666660.dd);
+	EQ (fmaD (3333333333333335.dd, 5.dd, 0.dd), 16666666666666680.dd);
+	EQ (fmaD (3333333333333335.dd, 5.dd, 1e-300dd), 16666666666666680.dd);
+	EQ (fmaD (3333333333333333.dd, 5.dd, 1e-300dd), 16666666666666670.dd);
+	EQ (fmaD (4444444444444445.dd, 5.dd, 0.dd), 22222222222222220.dd);
+	EQ (fmaD (4444444444444445.dd, 5.dd, 1e-300dd), 22222222222222230.dd);
+	EQ (fmaD (4444444444444445.dd, 5.dd, -1e-300dd), 22222222222222220.dd);
+	// Sticky digit: z far below the unit of the result, borrowing from 1.
+	EQ (fmaD (1.dd, 1.dd, -1e-200dd), 1.dd);
+	EQ (fmaD (1.dd, 1.dd, 1e-200dd), 1.dd);
+	EQ (fmaD (1.dd, 1e15dd, -1e-200dd), 1e15dd);
+	EQ (fmaD (1.dd, 1.000000000000000dd, -1e-15dd), 0.999999999999999dd);
+
+	set_subsection ("zero results");
+	EQ (fmaD (5.dd, 3.dd, -15.dd), 0.dd);
+	EQ (fmaD (-5.dd, 3.dd, 15.dd), 0.dd);
+	EQ (fmaD (0.dd, 3.dd, 0.dd), 0.dd);
+	EQ (fmaD (-0.dd, 3.dd, -0.dd), -0.dd);
+	EQ (fmaD (-0.dd, 3.dd, 0.dd), 0.dd);
+	EQ (fmaD (0.dd, 3.dd, -0.dd), 0.dd);
+	EQ (fmaD (0.dd, -3.dd, -0.dd), -0.dd);
+	EQ (fmaD (0.dd, 0.dd, -5.dd), -5.dd);
+	// Underflow of the product to zero keeps the sign
+	EQ (fmaD (1e-300dd, 1e-300dd, 0.dd), 0.dd);
+	EQ (fmaD (-1e-300dd, 1e-300dd, 0.dd), -0.dd);
+	EQ (fmaD (-1e-300dd, 1e-300dd, -0.dd), -0.dd);
+	EQ (fmaD (1e-300dd, 1e-300dd, 1e-398dd), 1e-398dd);
+	EQ (fmaD (1e-300dd, 1e-300dd, -1e-398dd), -1e-398dd);
+	// Half the smallest denormal: ties to even, i.e., to zero ...
+	EQ (fmaD (5e-200dd, 1e-199dd, 0.dd), 0.dd);
+	EQ (fmaD (-5e-200dd, 1e-199dd, 0.dd), -0.dd);
+	// ... but not if it is more than half, and 1.5 and 2.5 go to 2
+	EQ (fmaD (49e-201dd, 1e-199dd, 0.dd), 0.dd);
+	EQ (fmaD (51e-201dd, 1e-199dd, 0.dd), 1e-398dd);
+	EQ (fmaD (-51e-201dd, 1e-199dd, 0.dd), -1e-398dd);
+	EQ (fmaD (15e-200dd, 1e-199dd, 0.dd), 2e-398dd);
+	EQ (fmaD (25e-200dd, 1e-199dd, 0.dd), 2e-398dd);
+	EQ (fmaD (5e-200dd, 1e-199dd, 1e-398dd), 2e-398dd);
+	// Exactly representable denormals
+	EQ (fmaD (3e-200dd, 1e-198dd, 1e-398dd), 4e-398dd);
+	EQ (fmaD (1e-200dd, 1e-198dd, -1e-398dd), 0.dd);
+
+	set_subsection ("overflow");
+	EQ (fmaD (DECIMAL64_MAX, 2.dd, 0.dd), PINF);
+	EQ (fmaD (-DECIMAL64_MAX, 2.dd, 0.dd), NINF);
+	EQ (fmaD (DECIMAL64_MAX, 1.dd, 0.dd), DECIMAL64_MAX);
+	EQ (fmaD (DECIMAL64_MAX, 1.dd, 1.dd), DECIMAL64_MAX);
+	EQ (fmaD (DECIMAL64_MAX, 1.dd, 1e369dd), PINF);
+	EQ (fmaD (DECIMAL64_MAX, 1.dd, 4e368dd), DECIMAL64_MAX);
+	EQ (fmaD (DECIMAL64_MAX, 1.dd, 6e368dd), PINF);
+	// The product overflows, the sum does not
+	EQ (fmaD (9e384dd, 2.dd, -9e384dd), 9e384dd);
+	EQ (fmaD (DECIMAL64_MAX, 2.dd, -DECIMAL64_MAX), DECIMAL64_MAX);
+	EQ (fmaD (-DECIMAL64_MAX, 2.dd, DECIMAL64_MAX), -DECIMAL64_MAX);
+	// Rounds to exactly 10^385: overflow
+	EQ (fmaD (9999999999999999e369dd, 1.dd, 5e368dd), PINF);
+	// Fits exactly using the 16-digit mantissa and exponent 369
+	EQ (fmaD (1e384dd, 1.dd, 0.dd), 1e384dd);
+	EQ (fmaD (1e192dd, 1e192dd, 0.dd), 1e384dd);
+	EQ (fmaD (1e192dd, 1e193dd, 0.dd), PINF);
+
+	set_subsection ("big exponents with small coefficients");
+	// The sum of the exponents can exceed the largest exponent of the
+	// type as long as the coefficient can be padded with zeros.
+	EQ (fmaD (fma_cq (1, 300, 0), fma_cq (1, 75, 0), 0.dd), 1e375dd);
+	EQ (fmaD (fma_cq (1, 300, 0), fma_cq (1, 75, 1), 0.dd), -1e375dd);
+	EQ (fmaD (fma_cq (7, 369, 0), fma_cq (1, 10, 0), 0.dd), 7e379dd);
+	EQ (fmaD (fma_cq (1, 369, 0), fma_cq (1, 15, 0), 0.dd), 1e384dd);
+	EQ (fmaD (fma_cq (1, 369, 0), fma_cq (1, 15, 0), fma_cq (1, 0, 0)), 1e384dd);
+	EQ (fmaD (fma_cq (12, 369, 0), fma_cq (1, 14, 0), 0.dd), 1.2e384dd);
+	EQ (fmaD (fma_cq (99, 369, 0), fma_cq (1, 14, 0), 0.dd), 9.9e384dd);
+	EQ (fmaD (fma_cq (9999999999, 369, 0), fma_cq (1, 6, 0), 0.dd), 9.999999999e384dd);
+	// ... and otherwise it overflows
+	EQ (fmaD (fma_cq (1, 369, 0), fma_cq (1, 16, 0), 0.dd), PINF);
+	EQ (fmaD (fma_cq (1, 369, 1), fma_cq (1, 16, 0), 0.dd), NINF);
+	EQ (fmaD (fma_cq (100, 369, 0), fma_cq (1, 14, 0), 0.dd), PINF);
+	// The same, with an addend of equal sign that disappears in the rounding
+	EQ (fmaD (fma_cq (1, 300, 0), fma_cq (1, 75, 0), 1.dd), 1e375dd);
+
+	set_subsection ("specials");
+	EQ (fmaD (PINF, 2.dd, 1.dd), PINF);
+	EQ (fmaD (PINF, -2.dd, 1.dd), NINF);
+	EQ (fmaD (-PINF, -2.dd, 1.dd), PINF);
+	EQ (fmaD (2.dd, PINF, 1.dd), PINF);
+	EQ (fmaD (2.dd, NINF, 1.dd), NINF);
+	EQ (fmaD (PINF, 2.dd, PINF), PINF);
+	EQ (fmaD (NINF, 2.dd, NINF), NINF);
+	EQ (fmaD (PINF, PINF, PINF), PINF);
+	EQ (fmaD (PINF, NINF, NINF), NINF);
+	EQ (fmaD (2.dd, 3.dd, PINF), PINF);
+	EQ (fmaD (2.dd, 3.dd, NINF), NINF);
+	EQ (fmaD (0.dd, 3.dd, PINF), PINF);
+	EQ (fmaD (DECIMAL64_MAX, DECIMAL64_MAX, NINF), NINF);
+	NAN_ (fmaD (PINF, 2.dd, NINF));
+	NAN_ (fmaD (NINF, 2.dd, PINF));
+	NAN_ (fmaD (2.dd, PINF, NINF));
+	NAN_ (fmaD (PINF, 0.dd, 1.dd));
+	NAN_ (fmaD (0.dd, PINF, 1.dd));
+	NAN_ (fmaD (-0.dd, NINF, 1.dd));
+	NAN_ (fmaD (0.dd, PINF, PINF));
+	NAN_ (fmaD (0.dd, PINF, QNAN));
+	NAN_ (fmaD (QNAN, 2.dd, 3.dd));
+	NAN_ (fmaD (2.dd, QNAN, 3.dd));
+	NAN_ (fmaD (2.dd, 3.dd, QNAN));
+	NAN_ (fmaD (QNAN, 0.dd, 0.dd));
+	NAN_ (fmaD (PINF, 2.dd, QNAN));
+
+	set_subsection ("preferred exponent");
+	// For an exact result, the encoding should have the exponent closest
+	// to min (ex + ey, ez), like the basic operators.
+	{
+		static const _Decimal64 q[][3] = {
+			{ 2e0dd, 3e0dd, 4e0dd },
+			{ 25e-1dd, 4e0dd, 5e-1dd },
+			{ 100e0dd, 100e0dd, -1e0dd },
+			{ 1e5dd, 1e5dd, 1e-5dd },
+			{ 7e0dd, 1e10dd, 3e-3dd },
+			{ -1e3dd, 1e3dd, 1e6dd },
+			{ 123e-5dd, 1e0dd, 0e0dd },
+			{ 1e0dd, 1e0dd, 123e-8dd },
+			{ 1000000000000000e0dd, 10e0dd, 0e0dd },
+			{ 9999999999999999e0dd, 1e0dd, 1e0dd },
+			{ 9999999999999999e0dd, 1e0dd, -9999999999999990e0dd },
+		};
+
+		for (i = 0; i < (int)G_N_ELEMENTS (q); i++) {
+			_Decimal64 x = q[i][0];
+			_Decimal64 y = q[i][1];
+			_Decimal64 z = q[i][2];
+			_Decimal64 got = fmaD (x, y, z);
+			// Hardware: exact here, so same encoding
+			_Decimal64 want = x * y + z;
+
+			test_true (fma_same (got, want),
+				   "fmaD (%.16Dg, %.16Dg, %.16Dg) = %.16Dg, expected "
+				   "same exponent as %.16Dg (same exponent: %d)",
+				   x, y, z, got, want, samequantumD (got, want));
+		}
+	}
+
+	set_subsection ("random vs. x*y");
+	// With z == -0 the result is just the rounded product (a zero product
+	// keeps its sign), and the compiler's multiplication is a reference.
+	// Give that zero the largest exponent so that it does not change the
+	// preferred exponent of an exact product.
+	{
+	// -0 with exponent 369
+	_Decimal64 negzero = build_0 (369, 1);
+
+	for (i = 0; i < 20000; i++) {
+		_Decimal64 x = fma_rnd (-250, 200);
+		_Decimal64 y = fma_rnd (-250, 200);
+		_Decimal64 got = fmaD (x, y, negzero);
+		_Decimal64 want = x * y;
+
+		test_true (fma_same (got, want),
+			   "fmaD (%.16Dg, %.16Dg, -0) = %.16Dg, expected %.16Dg",
+			   x, y, got, want);
+	}
+	}
+
+	set_subsection ("random vs. x+z");
+	// With y == 1 it's just a rounded sum, including all alignment cases
+	for (i = 0; i < 40000; i++) {
+		_Decimal64 x = fma_rnd (-398, 369);
+		_Decimal64 z = fma_rnd (-398, 369);
+		_Decimal64 got, want;
+
+		if (i % 3 == 0) {
+			// Nearby exponents: lots of cancellation
+			z = -x * (1 + rng_range (-3, 3) * 1e-15dd);
+		} else if (i % 3 == 1) {
+			z = fma_rnd (-10, 10);
+			x = fma_rnd (-10, 40);
+		}
+		got = fmaD (x, 1.dd, z);
+		want = x + z;
+		test_true (fma_same (got, want),
+			   "fmaD (%.16Dg, 1, %.16Dg) = %.16Dg, expected %.16Dg",
+			   x, z, got, want);
+
+		got = fmaD (1.dd, z, x);
+		test_true (fma_same (got, want),
+			   "fmaD (1, %.16Dg, %.16Dg) = %.16Dg, expected %.16Dg",
+			   z, x, got, want);
+	}
+
+	set_subsection ("random vs. x+z, product not exactly representable");
+	// With y == 1 the product is exact and short, so fmaD adds in
+	// hardware too and the test above doesn't tell us much.  Here
+	// y == 1 again, but written with a 16-digit coefficient, so that the
+	// 128-bit path is used for everything but the shortest x.  The value
+	// is still just x + z, correctly rounded once.
+	{
+		const _Decimal64 one = 1000000000000000e-15dd;
+
+		for (i = 0; i < 40000; i++) {
+			_Decimal64 x = fma_rnd (-398, 369);
+			_Decimal64 z = fma_rnd (-398, 369);
+			_Decimal64 got, want;
+
+			if (i % 3 == 0) {
+				z = -x * (1 + rng_range (-3, 3) * 1e-15dd);
+			} else if (i % 3 == 1) {
+				z = fma_rnd (-10, 10);
+				x = fma_rnd (-10, 40);
+			}
+			got = fmaD (x, one, z);
+			want = x + z;
+			test_true (decimal_eq (got, want),
+				   "fmaD (%.16Dg, 1.000000000000000, %.16Dg) = %.16Dg, expected %.16Dg",
+				   x, z, got, want);
+		}
+	}
 
 	end_section ();
 }
@@ -3181,6 +4744,7 @@ main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char **argv)
 	test_rounding_table ();
 	test_nextafter_exact ();
 	test_fmod_exact ();
+	test_fma ();
 	test_scalbn_frexp ();
 	test_range ();
 	test_lgamma ();
@@ -3199,6 +4763,7 @@ main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char **argv)
 	test_oneargs (corpus);
 	test_modf (corpus);
 	test_scalbn ();
+	test_samequantum ();
 
 	corpus2 = corpus_concat
 		(corpus, 0,

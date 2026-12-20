@@ -53,6 +53,7 @@
 // expD            A         A         *
 // expm1D          A         *         *
 // fabsD           A         A         *
+// fmaD            A         A         A
 // floorD          A         A         A
 // frexpD          A         B         -
 // fmodD           A         A         *
@@ -81,6 +82,7 @@
 // isfiniteD       A         A         A
 // isnanD          A         A         A
 // signbitD        A         A         A
+// samequantumD    A         A         A
 // strtoDd         A         A         B
 // (printf)        A         A         -
 //
@@ -805,6 +807,47 @@ signbitD (_Decimal64 x)
 }
 
 /**
+ * samequantumD:
+ * @x: first value
+ * @y: second value
+ *
+ * Tests whether two values have the same quantum exponent, that is, whether
+ * their representations have the same exponent.  Decimal64 has several
+ * representations of most values, such as 1 (1 times 10^0), 1.0 (10 times
+ * 10^-1) and 1.00 (100 times 10^-2).  They compare equal but have different
+ * quantum exponents.  Numbers that are equal and have the same quantum
+ * exponent have the same representation.
+ *
+ * This is the decimal counterpart of the IEEE 754-2008 sameQuantum operation
+ * and of samequantumd64 of ISO/IEC TS 18661-2 (C23).  Signs are irrelevant
+ * and zero has a quantum exponent like any other number.  Two infinities have
+ * the same quantum exponent, and so do two NaNs (whatever their sign and
+ * payload), but an infinity does not have the same quantum exponent as a NaN
+ * or as a finite number, and a NaN does not have the same quantum exponent
+ * as a finite number.  No exceptions are raised.
+ *
+ * An encoding that does not represent a valid value is treated as a zero
+ * with exponent 0, as elsewhere.
+ *
+ * Returns: Non-zero if @x and @y have the same quantum exponent, otherwise 0.
+ */
+int
+samequantumD (_Decimal64 x, _Decimal64 y)
+{
+	int specialx, specialy, p10x, p10y;
+
+	specialx = decode64 (&x, NULL, &p10x, NULL);
+	specialy = decode64 (&y, NULL, &p10y, NULL);
+
+	// Any combination with a NaN or an infinity: same if both are NaN or
+	// both are infinite.
+	if (specialx >= CLS_NAN || specialy >= CLS_NAN)
+		return specialx == specialy;
+
+	return p10x == p10y;
+}
+
+/**
  * copysignD:
  * @x: magnitude source
  * @y: sign source
@@ -1002,13 +1045,20 @@ frexpD (_Decimal64 x, int *e)
  *
  * Multiplies by a power of ten.
  *
- * Computes @x * 10^@e by adjusting the encoded exponent, so it is exact
+ * Computes @x * 10^@e by adjusting the exponent, so it is exact
  * except when the result becomes subnormal (digits are then rounded, ties
  * away from zero) or underflows to zero.  Overflow gives an infinity of the
  * same sign as @x.  Any @e of large magnitude is safe: it is clamped
  * internally to a range that already saturates.
  *
- * Zero, infinities and NaNs are returned as-is.
+ * As in IEEE 754-2008, 5.3.3, the preferred exponent of the result is the
+ * exponent of @x plus @e, so the coefficient of @x is kept as long as that
+ * is possible.  This also applies to zero, which has a representation for
+ * each exponent: the exponent of the result is that of @x plus @e, limited
+ * to the range of the type.  A result that underflows (to zero or a
+ * subnormal) has the smallest exponent.
+ *
+ * Infinities and NaNs are returned as-is.
  *
  * This is a lossless operation (expect when going denormal or underflowing).
  *
@@ -1024,8 +1074,12 @@ scalblnD (_Decimal64 x, long e)
 	int special = decode64 (&x, &mant, &p10, &sign);
 	switch (special) {
 	case CLS_NORMAL:
-		if (mant == 0)
-			return x;
+		if (mant == 0) {
+			// Zero is a member of a cohort like any other number
+			p10 += CLAMP (e, -too_far, +too_far);
+			p10 = CLAMP (p10, DECIMAL64_BIAS, DECIMAL64_MAX_BIASED_EXP);
+			return make64 (0, p10, sign);
+		}
 		break;
 	case CLS_INVALID:
 		return sign ? -0.dd : 0.dd;
@@ -1045,12 +1099,12 @@ scalblnD (_Decimal64 x, long e)
 	} else if (p10 < DECIMAL64_BIAS) {
 		int deficit = DECIMAL64_BIAS - p10;
 		if (deficit > DECIMAL64_DIG) // Strict ">" since to rounding can bring back 1
-			return sign ? -0.dd : 0.dd;
+			return make64 (0, DECIMAL64_BIAS, sign);
 		else {
 			uint64_t f = u64_pow10_table[deficit];
 			// Note: rounding ties away from zero
 			mant = (mant + f / 2) / f;
-			p10 = mant ? DECIMAL64_BIAS : 0;
+			p10 = DECIMAL64_BIAS;
 		}
 	}
 
@@ -1146,6 +1200,14 @@ caseprefix (const unsigned char *us, const char *p)
  * large give an infinity and values too small give a zero, both with the
  * sign of the input.  If no number can be parsed, 0 is returned and *@end
  * (if given) is set to @s.
+ *
+ * The representation of the text is kept, as specified by IEEE 754-2008:
+ * the coefficient consists of the digits and the exponent is that of the
+ * text, less the number of digits after the decimal point.  Thus "1.00" has
+ * coefficient 100 and exponent -2.  This holds for zero too, so "0.00" is a
+ * zero with exponent -2 and "-0E+7" is a negative zero with exponent 7.
+ * Exponents outside the range of the type are clamped, adding zeros to the
+ * coefficient or dropping digits as needed (see scalbnD()).
  *
  * Returns: The converted value.
  */
@@ -2377,6 +2439,278 @@ modfD (_Decimal64 x, _Decimal64 *y)
 
 	*y = truncD (x);
 	return copysignD (x - *y, x);
+}
+
+// ---------------------------------------------------------------------------
+
+#ifdef __SIZEOF_INT128__
+
+// fmaD needs the exact product of two 16-digit mantissas (up to 32 digits)
+// and room to add another number to it.  That fits in 128 bits.
+typedef unsigned __int128 go_u128;
+
+// 10^n for 0 <= n <= 38.  10^19 is the largest power of 10 in 64 bits, so
+// 10^20 and up are products of two table entries, the first of which is a
+// constant.
+static go_u128
+u128_pow10 (int n)
+{
+	assert (n >= 0 && n <= 38);
+	if (n <= 19)
+		return u64_pow10_table[n];
+	return (go_u128)10000000000000000000ull * u64_pow10_table[n - 19];
+}
+
+// Number of decimal digits in m, as for u64_digits.  Zero has one digit.
+static int
+u128_digits (go_u128 m)
+{
+	uint64_t hi = (uint64_t)(m >> 64);
+	int l2, l10;
+
+	if (m == 0)
+		return 1;
+
+	assert (sizeof (long long) == sizeof (uint64_t));
+	if (hi)
+		l2 = 127 - __builtin_clzll (hi);
+	else
+		l2 = 63 - __builtin_clzll ((uint64_t)m);
+
+	// log_10(2) is a hair smaller than 77/256, so this is exact or one
+	// too small.
+	l10 = l2 * 77 / 256;
+
+	// 2^127 <= m < 2^128 < 10^39, but we don't have 10^39 to compare to.
+	if (l10 >= 38)
+		return 39;
+
+	if (m >= u128_pow10 (l10 + 1))
+		l10++;
+
+	return l10 + 1;
+}
+
+// Correctly round (-1)^sign * M * 10^e to Decimal64, round-to-nearest-even.
+//
+// M must be non-zero and below 10^38.  If M is not exact, i.e., if the
+// caller has folded a "sticky" digit into the last digit of M, then that
+// digit must be non-zero and M must have more than 16 digits.  @ideal is
+// the preferred exponent for an exact result (IEEE 754-2008, 5.4.1).
+static _Decimal64
+fma_round (go_u128 M, int e, int ideal, int sign)
+{
+	int nd = u128_digits (M);
+	// The unit of the result is 10^(e+drop).  Normally that leaves 16
+	// digits, but never go below the smallest denormal.
+	int drop = MAX (nd - DECIMAL64_DIG, DECIMAL64_BIAS - e);
+	gboolean exact = TRUE;
+	uint64_t q;
+
+	if (drop <= 0) {
+		q = (uint64_t)M;  // At most 16 digits
+	} else {
+		go_u128 qq;
+
+		if (drop >= 39) {
+			// M < 10^38 is less than half of 10^39.  No need to
+			// compute 10^39, which would overflow anyway.
+			qq = 0;
+			exact = FALSE;
+		} else {
+			go_u128 d = u128_pow10 (drop);
+			go_u128 r = M % d;
+			go_u128 half = d / 2;
+
+			qq = M / d;
+			exact = (r == 0);
+			if (r > half || (r == half && (qq & 1)))
+				qq++;
+		}
+		q = (uint64_t)qq;
+		e += drop;
+	}
+
+	if (q == DECIMAL64_MAX_MANT + 1) {
+		// Rounding carried into a 17th digit
+		q /= 10;
+		e++;
+	}
+
+	if (q == 0)
+		return sign ? -0.dd : 0.dd;
+
+	if (exact) {
+		// Use the exponent closest to the ideal one
+		while (e < ideal && q % 10 == 0) {
+			q /= 10;
+			e++;
+		}
+		while (e > ideal && e > DECIMAL64_BIAS &&
+		       q <= DECIMAL64_MAX_MANT / 10) {
+			q *= 10;
+			e--;
+		}
+	}
+
+	// An exact result has already been padded to the exponent closest to
+	// "ideal" (which is at most DECIMAL64_MAX_BIASED_EXP), and an inexact
+	// one has a full 16-digit coefficient, so a too large exponent here
+	// is a real overflow.
+	if (e > DECIMAL64_MAX_BIASED_EXP)
+		return sign ? -(_Decimal64)INFINITY : (_Decimal64)INFINITY;
+
+	return make64 (q, e, sign);
+}
+
+#endif
+
+/**
+ * fmaD:
+ * @x: first factor
+ * @y: second factor
+ * @z: addend
+ *
+ * Fused multiply-add.
+ *
+ * Computes @x*@y+@z as if to infinite precision and rounds the result once
+ * (to nearest, ties to even), so the product is not rounded before the
+ * addition.  Overflow gives an infinity and underflow gives a denormal or
+ * zero, as for the basic arithmetic operators.  If the result is exact, the
+ * exponent is the one closest to min(exponent(@x)+exponent(@y),
+ * exponent(@z)), as for the basic operators.  (This does not apply to
+ * zero, which is always returned with exponent 0.)
+ *
+ * The result is a NaN if any argument is a NaN, if one factor is zero and
+ * the other infinite (regardless of @z), or if the product is an infinity
+ * and @z is an infinity of the opposite sign.  An exact zero result from
+ * a sum of operands of opposite sign is +0.
+ *
+ * Without 128-bit integer support in the compiler this falls back on a
+ * plain multiplication followed by an addition, which rounds twice.
+ *
+ * Returns: @x*@y+@z.
+ */
+_Decimal64
+fmaD (_Decimal64 x, _Decimal64 y, _Decimal64 z)
+{
+#ifdef __SIZEOF_INT128__
+	int specialx, specialy, specialz, signx, signy, signz, p10x, p10y, p10z;
+	uint64_t mantx, manty, mantz;
+	int sp, ep, ideal;
+	go_u128 P, A, B, M;
+	int eA, eB, sA, sB, tA, ecut, ndP, ndz;
+
+	specialx = decode64 (&x, &mantx, &p10x, &signx);
+	specialy = decode64 (&y, &manty, &p10y, &signy);
+	specialz = decode64 (&z, &mantz, &p10z, &signz);
+
+	if (specialx == CLS_NAN || specialy == CLS_NAN || specialz == CLS_NAN)
+		return (_Decimal64)NAN;
+
+	sp = signx ^ signy;
+
+	if (specialx == CLS_INF || specialy == CLS_INF) {
+		// 0 * inf is invalid even if z is a NaN or infinite
+		if ((specialx != CLS_INF && mantx == 0) ||
+		    (specialy != CLS_INF && manty == 0))
+			return (_Decimal64)NAN;
+		// inf - inf
+		if (specialz == CLS_INF && signz != sp)
+			return (_Decimal64)NAN;
+		return sp ? -(_Decimal64)INFINITY : (_Decimal64)INFINITY;
+	}
+	if (specialz == CLS_INF)
+		return z;
+
+	// At this point everything is finite.  Non-canonical encodings
+	// have been decoded as zero.
+
+	P = (go_u128)mantx * manty;  // < 10^32.  Exact.
+	ep = p10x + p10y;
+
+	ideal = MIN (ep, p10z);
+
+	if (P == 0) {
+		if (mantz == 0)
+			return (sp && signz) ? -0.dd : 0.dd;
+		return fma_round (mantz, p10z, ideal, signz);
+	}
+
+	// Fast path: if the product is exactly representable, then plain
+	// multiplication is exact and one addition rounds once, which is
+	// all that fma is about.  The exponent is also the same (the smaller
+	// of the two).  This is the common case for short operands.
+	if (P <= DECIMAL64_MAX_MANT &&
+	    ep >= DECIMAL64_BIAS && ep <= DECIMAL64_MAX_BIASED_EXP)
+		return make64 ((uint64_t)P, ep, sp) + z;
+
+	if (mantz == 0)
+		return fma_round (P, ep, ideal, sp);
+
+	// Now we have two non-zero terms, P*10^ep and mantz*10^p10z.  Let A
+	// be the one with the larger leading digit.  Align both to a common
+	// exponent ecut that is 36 digits below that digit.  A is exact there
+	// (it has at most 32 digits), but B might have digits below ecut.
+	// Those cannot matter other than whether they are all zero, so
+	// collapse them to a single "sticky" digit of 1.  See below.
+	//
+	// Everything is scaled by an additional factor of 10 to make room for
+	// the sticky digit.  This keeps both terms below 10^37.
+
+	ndP = u128_digits (P);
+	ndz = u128_digits (mantz);
+	if (ep + ndP >= p10z + ndz) {
+		A = P;       eA = ep;    sA = sp;
+		B = mantz;   eB = p10z;  sB = signz;
+		tA = ep + ndP;
+	} else {
+		A = mantz;   eA = p10z;  sA = signz;
+		B = P;       eB = ep;    sB = sp;
+		tA = p10z + ndz;
+	}
+	ecut = tA - 36;
+
+	A *= u128_pow10 (eA - ecut + 1);  // eA - ecut >= 4 since A < 10^32
+	if (eB >= ecut) {
+		B *= u128_pow10 (eB - ecut + 1);
+	} else {
+		int sh = ecut - eB;
+		go_u128 q = 0;
+		int sticky = 1;
+
+		if (sh < 39) {
+			go_u128 d = u128_pow10 (sh);
+			q = B / d;
+			sticky = (B % d) != 0;
+		}
+		B = q * 10 + sticky;
+	}
+
+	// Why the sticky digit is safe: B is only truncated if its leading
+	// digit is at least 4 below that of A.  Then the result's leading digit
+	// is at most 1 below that of A, so the result is rounded at least 17
+	// digits above ecut.  Writing the exact sum as L +/- f, with L a
+	// multiple of the unit at ecut and 0 < f < 1 unit, all rounding
+	// decisions (round up/down/tie) are the same for every such f.
+
+	if (sA == sB) {
+		M = A + B;
+	} else if (A > B) {
+		M = A - B;
+		sB = sA;
+	} else if (B > A) {
+		M = B - A;
+		sA = sB;
+	} else {
+		// Exact cancellation: +0 in round-to-nearest
+		return 0.dd;
+	}
+
+	return fma_round (M, ecut - 1, ideal, sA);
+#else
+	return x * y + z;
+#endif
 }
 
 /**
