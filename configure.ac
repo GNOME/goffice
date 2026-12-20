@@ -708,6 +708,7 @@ AC_MSG_CHECKING([if Decimal64 support is requested])
 if test "x$with_decimal64" = "xyes"; then
   AC_MSG_RESULT(yes)
   AC_CHECK_TYPES([_Decimal64], [], [AC_MSG_ERROR([_Decimal64 type required])], [])
+  AC_CHECK_TYPES([__int128], [], [AC_MSG_ERROR([__int128 type required])], [])
   AC_CHECK_TYPES([struct printf_info], [], [AC_MSG_ERROR([printf hook support is required])], [[#include <printf.h>]])
   goffice_with_decimal64=true
   decimal_msg="yes (Decimal64)"

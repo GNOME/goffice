@@ -141,6 +141,9 @@ enum {
 	CLS_INF
 };
 
+// We require this for certain algorithms
+typedef unsigned __int128 go_u128;
+
 #define CCHR(s) ((const char *)(s))
 
 // ---------------------------------------------------------------------------
@@ -1073,15 +1076,18 @@ scalblnD (_Decimal64 x, long e)
 {
 	uint64_t mant;
 	int p10, sign;
-	int too_far = (DECIMAL64_MAX_EXP - DECIMAL64_MIN_EXP) + DECIMAL64_DIG;
-
 	int special = decode64 (&x, &mant, &p10, &sign);
+	const int too_far = (DECIMAL64_MAX_EXP - DECIMAL64_MIN_EXP) + DECIMAL64_DIG;
+
+	// No need to go further than this.  Clamping prevents overflow.
+	e = CLAMP (e, -too_far, +too_far);
+
 	switch (special) {
 	case CLS_INVALID:  // A zero, with the exponent that is encoded
 	case CLS_NORMAL:
 		if (mant == 0) {
 			// Zero is a member of a cohort like any other number
-			p10 += CLAMP (e, -too_far, +too_far);
+			p10 += e;
 			p10 = CLAMP (p10, DECIMAL64_BIAS, DECIMAL64_MAX_BIASED_EXP);
 			return make64 (0, p10, sign);
 		}
@@ -1091,7 +1097,7 @@ scalblnD (_Decimal64 x, long e)
 		return x;
 	}
 
-	p10 += CLAMP (e, -too_far, +too_far);
+	p10 += e;
 	if (p10 > DECIMAL64_MAX_BIASED_EXP) {
 		int excess = p10 - DECIMAL64_MAX_BIASED_EXP;
 		int lmant = excess >= DECIMAL64_DIG ? DECIMAL64_DIG : u64_digits (mant);
@@ -1754,7 +1760,7 @@ _Decimal64
 sinD (_Decimal64 x)
 {
 	// sin x = x - x^3/6 + ...
-	if (fabsD (x) <= DECIMAL64_EPSILON)
+	if (fabsD (x) <= 1e-8dd)
 		return x;
 
 	int km4;
@@ -2446,11 +2452,8 @@ modfD (_Decimal64 x, _Decimal64 *y)
 
 // ---------------------------------------------------------------------------
 
-#ifdef __SIZEOF_INT128__
-
 // fmaD needs the exact product of two 16-digit mantissas (up to 32 digits)
 // and room to add another number to it.  That fits in 128 bits.
-typedef unsigned __int128 go_u128;
 
 // 10^n for 0 <= n <= 38.  10^19 is the largest power of 10 in 64 bits, so
 // 10^20 and up are products of two table entries, the first of which is a
@@ -2566,8 +2569,6 @@ fma_round (go_u128 M, int e, int ideal, int sign)
 	return make64 (q, e, sign);
 }
 
-#endif
-
 /**
  * fmaD:
  * @x: first factor
@@ -2589,15 +2590,11 @@ fma_round (go_u128 M, int e, int ideal, int sign)
  * and @z is an infinity of the opposite sign.  An exact zero result from
  * a sum of operands of opposite sign is +0.
  *
- * Without 128-bit integer support in the compiler this falls back on a
- * plain multiplication followed by an addition, which rounds twice.
- *
  * Returns: @x*@y+@z.
  */
 _Decimal64
 fmaD (_Decimal64 x, _Decimal64 y, _Decimal64 z)
 {
-#ifdef __SIZEOF_INT128__
 	int specialx, specialy, specialz, signx, signy, signz, p10x, p10y, p10z;
 	uint64_t mantx, manty, mantz;
 	int sp, ep, ideal;
@@ -2711,9 +2708,6 @@ fmaD (_Decimal64 x, _Decimal64 y, _Decimal64 z)
 	}
 
 	return fma_round (M, ecut - 1, ideal, sA);
-#else
-	return x * y + z;
-#endif
 }
 
 /**
@@ -2785,41 +2779,97 @@ fmodD (_Decimal64 x, _Decimal64 y)
 	return make64 (mantx, p10x, signx);
 }
 
+
+static uint64_t
+isqrt128 (go_u128 x)
+{
+	go_u128 op = x, res = 0, one;
+	uint64_t hi = x >> 64, lo = x;
+	int l2;
+
+	assert (sizeof (long long) == sizeof (uint64_t));
+	if (hi)
+		l2 = 127 - __builtin_clzll (hi);
+	else if (lo)
+		l2 = 63 - __builtin_clzll (lo);
+	else
+		return 0;
+	one = (go_u128)1 << (l2 & ~1);
+	// g_assert (one <= x);
+	// g_assert (one > (x >> 2));
+
+	while (one > 0) {
+		go_u128 dltasqr = res | one;
+		if (op >= dltasqr) {
+			op -= dltasqr;
+			res |= one << 1;
+		}
+		res >>= 1;
+		one >>= 2;
+	}
+
+	// g_assert ((uint64_t)res == res);
+	// g_assert (res * res <= x && (res + 1) * (res + 1) > x);
+	return res;
+}
+
 /**
  * sqrtD:
  * @x: argument
  *
  * Square root.
  *
- * Compute the square root of @x.  Note that by convention, a nagative
- * zero is passed through unchanged.
+ * Compute the square root of @x.  The result is correctly rounded.  Note
+ * that by convention, a negative zero is passed through unchanged.
  *
  * Returns: The non-negative square root of @x.
  */
 _Decimal64
 sqrtD (_Decimal64 x)
 {
-	int s = 0;
+	int special, p10, sign, mantdig, s;
+	uint64_t mant, q;
+	go_u128 X, r;
 
-	if (x < 0)
-		return -(_Decimal64)NAN;
-	if (x == 0 || !isfiniteD (x))
+	special = decode64 (&x, &mant, &p10, &sign);
+	switch (special) {
+	case CLS_NAN:
 		return x;
-
-	if (x <= (_Decimal64)DBL_MIN) {
-		x = scalbnD (x, 300);
-		s = -150;
-	} else if (x >= (_Decimal64)DBL_MAX) {
-		x = scalbnD (x, -300);
-		s = +150;
+	case CLS_INF:
+		return sign ? -(_Decimal64)NAN : x;
+	default:
+		if (mant == 0)
+			return x;
+		if (sign)
+			return -(_Decimal64)NAN;
+		break;
 	}
 
-	_Decimal64 r = sqrt (x);
-	// Newton step
-	r = (r + x / r) / 2;
+	// Make sure p10 is even
+	if (p10 & 1) {
+		p10--;
+		mant *= 10;
+	}
 
-	r = scalbnD (r, s);
-	return r;
+	mantdig = u64_digits (mant);
+	s = DECIMAL64_MANT_DIG - (mantdig + 1) / 2;
+
+	// Add enough zeros to transform this into a correctly-rounded
+	// integer square root problem.
+	X = mant * u128_pow10 (2 * s);
+	q = isqrt128 (X);
+
+	// Round up, if needed.
+	r = X - (go_u128)q * q;
+	if (r > q)
+		++q;
+
+	if (q == DECIMAL64_MAX_MANT + 1) {
+		q /= 10;
+		++s;
+	}
+
+	return make64 (q, p10 / 2 - s, 0);
 }
 
 /**
