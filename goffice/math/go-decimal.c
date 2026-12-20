@@ -136,7 +136,7 @@
 
 enum {
 	CLS_NORMAL,
-	CLS_INVALID,  // Treat as zero
+	CLS_INVALID,  // Treat as zero (of the exponent that is encoded)
 	CLS_NAN,
 	CLS_INF
 };
@@ -200,7 +200,9 @@ decode64_bis (_Decimal64 const *args0, uint64_t *pmant, int *pp10, int *sign)
 			special = CLS_INVALID; // Invalid (>= 10^16)
 	}
 
-	if (pp10) *pp10 = (special ? 0 : p10);
+	// A non-canonical encoding is a zero, and it keeps its exponent
+	// (IEEE 754-2008, 3.5.2).
+	if (pp10) *pp10 = (special >= CLS_NAN ? 0 : p10);
 	if (pmant) *pmant = (special ? 0 : mant);
 
 	return special;
@@ -261,7 +263,7 @@ decode128_bis (_Decimal128 const *args0, uint64_t *pmantu, uint64_t *pmantl,
 			special = CLS_INVALID; // Invalid (>= 10^34)
 	}
 
-	if (pp10) *pp10 = special ? 0 : p10;
+	if (pp10) *pp10 = special >= CLS_NAN ? 0 : p10;
 	if (pmantu) *pmantu = special ? 0 : mantu;
 	if (pmantl) *pmantl = special ? 0 : mantl;
 
@@ -283,6 +285,7 @@ decode64_norm (_Decimal64 const *args0, uint64_t *pmant, int *pp10, int *sign)
 
 	case CLS_INVALID:
 		special = CLS_NORMAL;
+		p10 = 0;
 		break;
 
 	default:
@@ -826,8 +829,8 @@ signbitD (_Decimal64 x)
  * or as a finite number, and a NaN does not have the same quantum exponent
  * as a finite number.  No exceptions are raised.
  *
- * An encoding that does not represent a valid value is treated as a zero
- * with exponent 0, as elsewhere.
+ * A non-canonical encoding is a zero with the exponent that is encoded (IEEE
+ * 754-2008, 3.5.2).
  *
  * Returns: Non-zero if @x and @y have the same quantum exponent, otherwise 0.
  */
@@ -1058,7 +1061,8 @@ frexpD (_Decimal64 x, int *e)
  * to the range of the type.  A result that underflows (to zero or a
  * subnormal) has the smallest exponent.
  *
- * Infinities and NaNs are returned as-is.
+ * A non-canonical encoding is a zero with the exponent that is encoded, and is
+ * scaled like any other zero.  Infinities and NaNs are returned as-is.
  *
  * This is a lossless operation (expect when going denormal or underflowing).
  *
@@ -1073,6 +1077,7 @@ scalblnD (_Decimal64 x, long e)
 
 	int special = decode64 (&x, &mant, &p10, &sign);
 	switch (special) {
+	case CLS_INVALID:  // A zero, with the exponent that is encoded
 	case CLS_NORMAL:
 		if (mant == 0) {
 			// Zero is a member of a cohort like any other number
@@ -1081,8 +1086,6 @@ scalblnD (_Decimal64 x, long e)
 			return make64 (0, p10, sign);
 		}
 		break;
-	case CLS_INVALID:
-		return sign ? -0.dd : 0.dd;
 	case CLS_NAN:
 	case CLS_INF:
 		return x;
