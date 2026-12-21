@@ -2780,37 +2780,74 @@ fmodD (_Decimal64 x, _Decimal64 y)
 }
 
 
+// Approximate conversion of an unsigned 128 bit integer to double, good to
+// a couple of ulps and independent of the rounding mode.  That is enough
+// for estimates.
+static inline double
+u128_to_double (go_u128 x)
+{
+	return (double)(uint64_t)(x >> 64) * 18446744073709551616.0 +
+		(double)(uint64_t)x;
+}
+
+// floor (sqrt (x)) for any x.
+//
+// This starts with a hardware square root in double, which is good to about
+// 53 bits, and then does one Newton step in double with an exact integer
+// residual, which makes the estimate good to within a unit or so even when
+// the root is much larger than 2^53.  Finally, the exact integer inequalities
+// r^2 <= x < (r+1)^2 are enforced.  Those loops are what makes the result
+// right: the floating point part only affects how many steps they take,
+// typically zero or one, so the result does not depend on the rounding mode
+// or on the quality of sqrt ().
 static uint64_t
 isqrt128 (go_u128 x)
 {
-	go_u128 op = x, res = 0, one;
-	uint64_t hi = x >> 64, lo = x;
-	int l2;
+	double rd;
+	uint64_t r;
+	go_u128 sq;
+	int64_t adj;
 
-	assert (sizeof (long long) == sizeof (uint64_t));
-	if (hi)
-		l2 = 127 - __builtin_clzll (hi);
-	else if (lo)
-		l2 = 63 - __builtin_clzll (lo);
-	else
+	if (x == 0)
 		return 0;
-	one = (go_u128)1 << (l2 & ~1);
-	// g_assert (one <= x);
-	// g_assert (one > (x >> 2));
 
-	while (one > 0) {
-		go_u128 dltasqr = res | one;
-		if (op >= dltasqr) {
-			op -= dltasqr;
-			res |= one << 1;
-		}
-		res >>= 1;
-		one >>= 2;
+	rd = sqrt (u128_to_double (x));
+	// For x close to 2^128, rd can be 2^64.
+	r = rd >= 18446744073709551616.0 ? UINT64_MAX : (uint64_t)rd;
+
+	// Newton: r + (x - r^2) / (2r), with an exact numerator.
+	sq = (go_u128)r * r;
+	if (sq <= x)
+		adj = (int64_t)(u128_to_double (x - sq) / (2.0 * (double)r));
+	else
+		adj = -(int64_t)(u128_to_double (sq - x) / (2.0 * (double)r));
+	if (adj != 0) {
+		if (adj > 0 && (uint64_t)adj > UINT64_MAX - r)
+			r = UINT64_MAX;
+		else
+			r += (uint64_t)adj;
+		sq = (go_u128)r * r;
 	}
 
-	// g_assert ((uint64_t)res == res);
-	// g_assert (res * res <= x && (res + 1) * (res + 1) > x);
-	return res;
+	// Make r exactly floor (sqrt (x)), i.e., r^2 <= x < (r+1)^2.  Only
+	// one of the two directions can be needed: if r is too big, it ends up
+	// at the first value that is not, and the value just above it was
+	// too big.  We keep sq = r^2 up to date by adding or subtracting, which
+	// saves multiplications.  (r + 1)^2 would overflow for r == UINT64_MAX,
+	// but then there is nothing to add.
+	if (sq > x) {
+		do {
+			sq -= 2 * (go_u128)r - 1;  // (r-1)^2
+			r--;
+		} while (sq > x);
+	} else {
+		while (r != UINT64_MAX && sq + 2 * (go_u128)r + 1 <= x) {
+			sq += 2 * (go_u128)r + 1;  // (r+1)^2
+			r++;
+		}
+	}
+
+	return r;
 }
 
 /**
@@ -2820,14 +2857,22 @@ isqrt128 (go_u128 x)
  * Square root.
  *
  * Compute the square root of @x.  The result is correctly rounded.  Note
- * that by convention, a negative zero is passed through unchanged.
+ * that by convention, a negative zero is passed through unchanged (apart
+ * from the exponent, see below).
+ *
+ * The quantum exponent of the result follows IEEE 754-2008, 5.4.1: if the
+ * result is exact, it is the member of its cohort that has the exponent
+ * closest to the preferred exponent, which is floor(Q(@x)/2), where Q is
+ * the quantum exponent of @x.  So sqrtD (4) is 2, not 2000000000000000e-15.
+ * The same preferred exponent applies to a zero argument, canonical or not.
+ * If the result is not exact, it has the full 16 digits.
  *
  * Returns: The non-negative square root of @x.
  */
 _Decimal64
 sqrtD (_Decimal64 x)
 {
-	int special, p10, sign, mantdig, s;
+	int special, p10, sign, mantdig, s, e, exact;
 	uint64_t mant, q;
 	go_u128 X, r;
 
@@ -2838,14 +2883,19 @@ sqrtD (_Decimal64 x)
 	case CLS_INF:
 		return sign ? -(_Decimal64)NAN : x;
 	default:
-		if (mant == 0)
-			return x;
+		if (mant == 0) {
+			// +-0 (including non-canonical encodings, which
+			// are zeros with the encoded exponent) gives +-0
+			// with exponent floor(p10 / 2).
+			return make64 (0, (p10 - (p10 & 1)) / 2, sign);
+		}
 		if (sign)
 			return -(_Decimal64)NAN;
 		break;
 	}
 
-	// Make sure p10 is even
+	// Make sure p10 is even.  This is exact, and afterwards p10 / 2 is
+	// floor(Q(x) / 2), the preferred exponent of an exact result.
 	if (p10 & 1) {
 		p10--;
 		mant *= 10;
@@ -2855,21 +2905,37 @@ sqrtD (_Decimal64 x)
 	s = DECIMAL64_MANT_DIG - (mantdig + 1) / 2;
 
 	// Add enough zeros to transform this into a correctly-rounded
-	// integer square root problem.
+	// integer square root problem.  The root then has exactly 16
+	// digits.
 	X = mant * u128_pow10 (2 * s);
 	q = isqrt128 (X);
 
-	// Round up, if needed.
+	// Round up, if needed.  There are no ties: that would need
+	// X = q^2 + q + 1/4.
 	r = X - (go_u128)q * q;
+	exact = (r == 0);
 	if (r > q)
 		++q;
 
+	e = p10 / 2 - s;
 	if (q == DECIMAL64_MAX_MANT + 1) {
+		// Rounding carried into a 17th digit.  This cannot happen
+		// for a decimal64 argument (the worst case, 10^32 - 10^16,
+		// has r == q and rounds down), but be safe.
 		q /= 10;
-		++s;
+		e++;
 	}
 
-	return make64 (q, p10 / 2 - s, 0);
+	if (exact) {
+		// Use the exponent closest to the preferred one.
+		int ideal = p10 / 2;
+		while (e < ideal && q % 10 == 0) {
+			q /= 10;
+			e++;
+		}
+	}
+
+	return make64 (q, e, 0);
 }
 
 /**

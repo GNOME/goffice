@@ -4728,6 +4728,67 @@ test_sqrt_rounding (void)
 	end_section ();
 }
 
+// IEEE 754-2008, 5.4.1: if the result of squareRoot is exact, its quantum
+// exponent is the one closest to the preferred exponent floor(Q(x)/2); if it
+// is inexact it has full precision.  Zeros have preferred exponent
+// floor(Q(x)/2) too, whether canonical or not.
+static void
+test_sqrt_quantum (void)
+{
+	static const struct { _Decimal64 x, want; } exact[] = {
+		{ 4.dd, 2.dd },
+		{ 2.25dd, 1.5dd },
+		{ 1e300dd, 1e150dd },
+		{ 1e-300dd, 1e-150dd },
+		{ 1e-396dd, 1e-198dd },
+		// 1e384dd is 1000000000000000e369, which has preferred exponent 184
+		{ 1e384dd, 100000000e184dd },
+		// Odd exponents: floor, also for negative exponents
+		{ 10e1dd, 10.dd },
+		{ 10e-3dd, 10e-2dd },
+		// A bare 16-digit coefficient: exponent -15 has preferred
+		// exponent floor(-15 / 2) = -8
+		{ 4000000000000000e-15dd, 200000000e-8dd },
+		// Zeros in the coefficient are kept: 1.00 -> 1.0
+		{ 100e-2dd, 10e-1dd },
+		{ 1234321e0dd, 1111.dd },
+	};
+	static const int qs[] = { -398, -397, -300, -3, -2, -1, 0, 1, 2, 3, 100, 367, 368, 369 };
+
+	start_section ("sqrtD: quantum exponent");
+
+	for (unsigned i = 0; i < G_N_ELEMENTS (exact); i++) {
+		_Decimal64 x = exact[i].x;
+		_Decimal64 got = sqrtD (x);
+		test_true (same_rep (got, exact[i].want),
+			   "sqrtD (%.16De): got %.16De, expected %.16De (same exponent: %d)",
+			   x, got, exact[i].want, samequantumD (got, exact[i].want));
+	}
+
+	// Inexact results have full precision
+	test_true (samequantumD (sqrtD (2.dd), 1.414213562373095dd), "sqrtD (2) quantum");
+	test_true (samequantumD (sqrtD (3e100dd), 1732050807568877e35dd), "sqrtD (3e100) quantum");
+	test_true (samequantumD (sqrtD (1e-397dd), 3162277660168379e-214dd), "sqrtD (1e-397) quantum");
+
+	// Zeros, canonical or not, get exponent floor (q / 2), and keep their sign
+	for (unsigned i = 0; i < G_N_ELEMENTS (qs); i++) {
+		int q = qs[i];
+		int want_q = (q - (q & 1)) / 2;
+		for (int neg = 0; neg < 2; neg++) {
+			_Decimal64 z[2] = { build_0 (q, neg), build_noncanonical (q, neg) };
+			for (int nc = 0; nc < 2; nc++) {
+				_Decimal64 got = sqrtD (z[nc]);
+				test_true (got == 0 && !!signbitD (got) == neg &&
+					   samequantumD (got, build_0 (want_q, neg)),
+					   "sqrtD (%szero with exponent %d%s): exponent %d expected",
+					   neg ? "-" : "", q, nc ? ", noncanonical" : "", want_q);
+			}
+		}
+	}
+
+	end_section ();
+}
+
 static void
 test_roots_hypot (void)
 {
@@ -5421,6 +5482,7 @@ main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char **argv)
 	test_trig_accuracy ();
 	test_roots_hypot ();
 	test_sqrt_rounding ();
+	test_sqrt_quantum ();
 	test_pow_exact ();
 	test_strtoDd_extra ();
 	test_printf_extra ();
