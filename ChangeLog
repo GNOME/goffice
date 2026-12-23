@@ -1,3 +1,7 @@
+2026-12-23  Morten Welinder <terra@gnome.org>
+
+	* Release 0.10.63
+
 2026-12-11  Morten Welinder <terra@gnome.org>
 
 	* goffice/graph/gog-child-button.c (gog_child_button_init): Name
