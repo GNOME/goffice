@@ -2816,7 +2816,7 @@ isqrt128_nearest (go_u128 x, int *exact)
 	r = (int64_t)sqrt ((double)hi * 0x1p64 + (double)lo);
 
 	// d = x - r^2.
-	d = (int64_t)(lo - (uint64_t)(r * r));
+	d = (int64_t)(lo - (uint64_t)r * (uint64_t)r);
 
 	// Make r exactly floor (sqrt (x)), i.e., d >= 0 and d <= 2r, which is
 	// r^2 <= x < (r+1)^2.  Only one of the two directions can be needed:
