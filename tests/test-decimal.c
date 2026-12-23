@@ -2012,6 +2012,15 @@ expect_rounding (const char *fn, _Decimal64 x, _Decimal64 got, _Decimal64 want)
 }
 
 static void
+expect_rounding_quantum (const char *fn, _Decimal64 x,
+			 _Decimal64 got, _Decimal64 want)
+{
+	test_true (same_rep (got, want),
+		   "%s (%.16Dg) = %.16Dg, expected %.16Dg (same exponent: %d)",
+		   fn, x, got, want, samequantumD (got, want));
+}
+
+static void
 test_rounding_exact (void)
 {
 	start_section ("floor, ceil, round, trunc, modf vs. exact integer arithmetic");
@@ -2024,6 +2033,7 @@ test_rounding_exact (void)
 		uint64_t q, rem = 0;
 		gboolean frac = FALSE, half = FALSE;
 		_Decimal64 f, c, r, t, fr, ip;
+		_Decimal64 fg, cg, rg, tg;
 
 		if (e >= 0) {
 			q = 0;  // unused
@@ -2057,10 +2067,18 @@ test_rounding_exact (void)
 			fr = mk (rem, e, 1);
 		}
 
-		expect_rounding ("floorD", x, floorD (x), f);
-		expect_rounding ("ceilD", x, ceilD (x), c);
-		expect_rounding ("roundD", x, roundD (x), r);
-		expect_rounding ("truncD", x, truncD (x), t);
+		fg = floorD (x);
+		cg = ceilD (x);
+		rg = roundD (x);
+		tg = truncD (x);
+		expect_rounding ("floorD", x, fg, f);
+		expect_rounding ("ceilD", x, cg, c);
+		expect_rounding ("roundD", x, rg, r);
+		expect_rounding ("truncD", x, tg, t);
+		expect_rounding_quantum ("floorD", x, fg, f);
+		expect_rounding_quantum ("ceilD", x, cg, c);
+		expect_rounding_quantum ("roundD", x, rg, r);
+		expect_rounding_quantum ("truncD", x, tg, t);
 		{
 			_Decimal64 got = modfD (x, &ip);
 			expect_rounding ("modfD (fraction)", x, got, fr);
@@ -2161,6 +2179,120 @@ test_rounding_table (void)
 		NAN_ (ip);
 		EQ (modfD (1e-398dd, &ip), 1e-398dd);
 		EQ (ip, 0.dd);
+	}
+
+	end_section ();
+}
+
+static void
+test_rounding_quantum (void)
+{
+	static const int qs[] = {
+		-398, -397, -17, -16, -15, -1, 0, 1, 5, 368, 369
+	};
+
+	start_section ("floor, ceil, round, trunc: quantum and boundaries");
+
+	// Positive exponents are already integral and keep their representation.
+	{
+		_Decimal64 x = 123e5dd;
+
+		test_true (same_rep (floorD (x), x), "floorD (123e5) keeps quantum");
+		test_true (same_rep (ceilD (x), x), "ceilD (123e5) keeps quantum");
+		test_true (same_rep (roundD (x), x), "roundD (123e5) keeps quantum");
+		test_true (same_rep (truncD (x), x), "truncD (123e5) keeps quantum");
+	}
+
+	// Negative exponents yield exponent zero, even when already integral.
+	{
+		_Decimal64 x = 1234500e-4dd;
+		_Decimal64 nx = -1234500e-4dd;
+
+		test_true (same_rep (floorD (x), 123e0dd),
+			   "floorD (123.4500) quantum");
+		test_true (same_rep (ceilD (x), 124e0dd),
+			   "ceilD (123.4500) quantum");
+		test_true (same_rep (roundD (x), 123e0dd),
+			   "roundD (123.4500) quantum");
+		test_true (same_rep (truncD (x), 123e0dd),
+			   "truncD (123.4500) quantum");
+		test_true (same_rep (floorD (nx), -124e0dd),
+			   "floorD (-123.4500) quantum");
+		test_true (same_rep (ceilD (nx), -123e0dd),
+			   "ceilD (-123.4500) quantum");
+		test_true (same_rep (roundD (nx), -123e0dd),
+			   "roundD (-123.4500) quantum");
+		test_true (same_rep (truncD (nx), -123e0dd),
+			   "truncD (-123.4500) quantum");
+
+		test_true (same_rep (floorD (1230000e-4dd), 123e0dd),
+			   "floorD (123.0000) quantum");
+		test_true (same_rep (ceilD (1230000e-4dd), 123e0dd),
+			   "ceilD (123.0000) quantum");
+	}
+
+	// The 16-fractional-digit boundary uses division by 10^16.
+	{
+		_Decimal64 x = 5000000000000000e-16dd;
+		_Decimal64 lo = 4999999999999999e-16dd;
+		_Decimal64 hi = 5000000000000001e-16dd;
+
+		test_true (same_rep (floorD (x), 0e0dd), "floorD (0.5 at e=-16)");
+		test_true (same_rep (ceilD (x), 1e0dd), "ceilD (0.5 at e=-16)");
+		test_true (same_rep (roundD (x), 1e0dd), "roundD (0.5 at e=-16)");
+		test_true (same_rep (truncD (x), 0e0dd), "truncD (0.5 at e=-16)");
+		test_true (same_rep (roundD (lo), 0e0dd), "roundD just below 0.5");
+		test_true (same_rep (roundD (hi), 1e0dd), "roundD just above 0.5");
+
+		test_true (same_rep (floorD (-x), -1e0dd), "floorD (-0.5 at e=-16)");
+		test_true (same_rep (ceilD (-x), -0e0dd), "ceilD (-0.5 at e=-16)");
+		test_true (same_rep (roundD (-x), -1e0dd), "roundD (-0.5 at e=-16)");
+		test_true (same_rep (truncD (-x), -0e0dd), "truncD (-0.5 at e=-16)");
+	}
+
+	// Carry across the 16-digit mantissa limit.
+	{
+		_Decimal64 x = 9999999999999995e-1dd;
+		_Decimal64 y = 9999999999999999e-16dd;
+		_Decimal64 one = 1000000000000000e0dd;
+
+		test_true (same_rep (floorD (x), 999999999999999e0dd),
+			   "floorD near 10^15 carry");
+		test_true (same_rep (ceilD (x), one), "ceilD near 10^15 carry");
+		test_true (same_rep (roundD (x), one), "roundD near 10^15 carry");
+		test_true (same_rep (floorD (y), 0e0dd), "floorD near 1");
+		test_true (same_rep (ceilD (y), 1e0dd), "ceilD near 1");
+		test_true (same_rep (roundD (y), 1e0dd), "roundD near 1");
+	}
+
+	// Zeros, canonical or not, keep their sign and get exponent max(q, 0).
+	for (unsigned i = 0; i < G_N_ELEMENTS (qs); i++) {
+		int q = qs[i];
+		int want_q = MAX (q, 0);
+		for (int neg = 0; neg < 2; neg++) {
+			_Decimal64 z[2] = { build_0 (q, neg), build_noncanonical (q, neg) };
+			for (int nc = 0; nc < 2; nc++) {
+				_Decimal64 want = build_0 (want_q, neg);
+				_Decimal64 got;
+
+				got = floorD (z[nc]);
+				test_true (same_rep (got, want),
+					   "floorD (%szero with exponent %d%s): expected exponent %d",
+					   neg ? "-" : "", q, nc ? ", noncanonical" : "", want_q);
+				got = ceilD (z[nc]);
+				test_true (same_rep (got, want),
+					   "ceilD (%szero with exponent %d%s): expected exponent %d",
+					   neg ? "-" : "", q, nc ? ", noncanonical" : "", want_q);
+				got = roundD (z[nc]);
+				test_true (same_rep (got, want),
+					   "roundD (%szero with exponent %d%s): expected exponent %d",
+					   neg ? "-" : "", q, nc ? ", noncanonical" : "", want_q);
+				got = truncD (z[nc]);
+				test_true (same_rep (got, want),
+					   "truncD (%szero with exponent %d%s): expected exponent %d",
+					   neg ? "-" : "", q, nc ? ", noncanonical" : "", want_q);
+			}
+		}
 	}
 
 	end_section ();
@@ -5471,6 +5603,7 @@ main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char **argv)
 	test_special_values ();
 	test_rounding_exact ();
 	test_rounding_table ();
+	test_rounding_quantum ();
 	test_nextafter_exact ();
 	test_fmod_exact ();
 	test_fma ();

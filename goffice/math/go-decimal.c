@@ -883,8 +883,8 @@ copysignD (_Decimal64 x, _Decimal64 y)
  *
  * Absolute value.
  *
- * Exact.  fabsD(-0) is +0 and the absolute value of an infinity is
- * +infinity.  A NaN stays a NaN.
+ * Exact.  Clears the sign bit.  Unlike most other functions, this
+ * function has standard-defined sign on NaN output.
  *
  * Returns: |@x|.
  */
@@ -1318,46 +1318,59 @@ strtoDd (const char *s, char **end)
  * Rounds down (towards minus infinity) to nearest integer.
  *
  * The sign of zero is preserved and infinities and NaNs are returned as-is.
+ * The quantum exponent of the result is the same as that of @x, except
+ * that it is at least 0.
  *
  * Returns: The largest integer not greater than @x.
  */
 _Decimal64
 floorD (_Decimal64 x)
 {
-	if (x < 0)
-		return -ceilD (-x);
-	if (x > 0) {
-		if (x < 1e15dd) {
-			_Decimal64 y = x - 0.5dd;
-			_Decimal64 C = 1e16dd - x;
-			_Decimal64 s = C + y;
-			return s - C;
-		} else
-			return x;
-	} else
+	int special, p10, sign;
+	uint64_t mant, q, rem;
+
+	special = decode64 (&x, &mant, &p10, &sign);
+	if (special >= CLS_NAN || p10 >= 0)
 		return x;
+
+	// The desired quantum exponent is the input's, except not below zero.
+	if (mant == 0)
+		return make64 (0, 0, sign);
+
+	int k = -p10;
+	if (k > DECIMAL64_MANT_DIG) {
+		// |x| < 0.1, so the integer part is zero.
+		q = 0;
+		rem = mant;
+	} else {
+		uint64_t scale = u64_pow10_table[k];
+		q = mant / scale;
+		rem = mant % scale;
+	}
+
+	// Negative values round away from zero.
+	if (sign && rem != 0)
+		q++;
+
+	return make64 (q, 0, sign);
 }
 
 /**
  * ceilD:
  * @x: argument
  *
- * Rounds up (towards minus infinity) to nearest integer.
+ * Rounds up (towards plus infinity) to nearest integer.
  *
  * The sign of zero is preserved and infinities and NaNs are returned as-is.
+ * The quantum exponent of the result is the same as that of @x, except
+ * that it is at least 0.
  *
  * Returns: The smallest integer not less than @x.
  */
 _Decimal64
 ceilD (_Decimal64 x)
 {
-	if (x < 0)
-		return -floorD (-x);
-	if (x > 0) {
-		_Decimal64 f = floorD (x);
-		return x == f ? f : f + 1;
-	} else
-		return x;
+	return -floorD (-x);
 }
 
 /**
@@ -1368,23 +1381,39 @@ ceilD (_Decimal64 x)
  *
  * Unlike the default Decimal64 rounding mode this does not round
  * ties to even.  Zeros, infinities and NaNs are returned as-is.
+ * The quantum exponent of the result is the same as that of @x, except
+ * that it is at least 0.
  *
  * Returns: @x rounded to an integer.
  */
 _Decimal64
 roundD (_Decimal64 x)
 {
-	_Decimal64 const C = 1e15dd;
-	if (x < 0)
-		return -roundD (-x);
-	if (x > 0 && x < C) {
-		_Decimal64 s = C + x;
-		_Decimal64 r = s - C;
-		if (r - x == -0.5dd)
-			r += 1; // We don't want round-ties-to-even
-		return r;
-	} else
+	int special, p10, sign;
+	uint64_t mant, q;
+
+	special = decode64 (&x, &mant, &p10, &sign);
+	if (special >= CLS_NAN || p10 >= 0)
 		return x;
+
+	// The desired quantum exponent is the input's, except not below zero.
+	if (mant == 0)
+		return make64 (0, 0, sign);
+
+	int k = -p10;
+	if (k > DECIMAL64_MANT_DIG) {
+		// |x| < 0.1, so round to zero.
+		q = 0;
+	} else {
+		uint64_t scale = u64_pow10_table[k];
+		uint64_t rem = mant % scale;
+		q = mant / scale;
+		// Round ties away from zero.
+		if (rem >= scale - rem)
+			q++;
+	}
+
+	return make64 (q, 0, sign);
 }
 
 /**
@@ -1400,7 +1429,7 @@ roundD (_Decimal64 x)
 _Decimal64
 truncD (_Decimal64 x)
 {
-	return x < 0 ? ceilD (x) : floorD (x);
+	return signbitD (x) ? ceilD (x) : floorD (x);
 }
 
 // ---------------------------------------------------------------------------
