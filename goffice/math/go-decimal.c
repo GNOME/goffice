@@ -2802,32 +2802,35 @@ fmodD (_Decimal64 x, _Decimal64 y)
 // double estimate is below 2^-50, so it is off by at most about 2^5 and
 // initially |d| < 2^61.  (Measured worst case: 2^58.6.)  The same bounds
 // keep 2r + 1 well inside int64_t.
+//
+// A final touch-up rounds r up if needed.  The exact parameter will be set
+// to true when the returned r is exact, false otherwise.
 static uint64_t
 isqrt128_nearest (go_u128 x, int *exact)
 {
-	uint64_t hi = (uint64_t)(x >> 64), lo = (uint64_t)x, r;
-	int64_t d;
+	uint64_t hi = (uint64_t)(x >> 64), lo = (uint64_t)x;
+	int64_t r, d;
 
-	r = (uint64_t)sqrt ((double)hi * 0x1p64 + (double)lo);
+	// g_assert ((x >> 110) == 0);
+
+	r = (int64_t)sqrt ((double)hi * 0x1p64 + (double)lo);
 
 	// d = x - r^2.
-	// g_assert ((x >> 110) == 0);
-	d = (int64_t)(lo - r * r);
+	d = (int64_t)(lo - (uint64_t)(r * r));
 
 	// Make r exactly floor (sqrt (x)), i.e., d >= 0 and d <= 2r, which is
 	// r^2 <= x < (r+1)^2.  Only one of the two directions can be needed:
 	// if r is too big, it ends up at the first value that is not, and the
 	// value just above it was too big.  We keep d up to date by adding or
-	// subtracting, which saves multiplications.  Note that r >= 1 since
-	// x >= 1.
+	// subtracting, which saves multiplications.
 	if (d < 0) {
 		do {
-			d += 2 * (int64_t)r - 1;  // x - (r-1)^2
+			d += 2 * r - 1;  // x - (r-1)^2
 			r--;
 		} while (d < 0);
 	} else {
-		while (d > 2 * (int64_t)r) {
-			d -= 2 * (int64_t)r + 1;  // x - (r+1)^2
+		while (d > 2 * r) {
+			d -= 2 * r + 1;  // x - (r+1)^2
 			r++;
 		}
 	}
@@ -2836,7 +2839,7 @@ isqrt128_nearest (go_u128 x, int *exact)
 
 	// Round up, if needed.  There are no ties: that would need
 	// x = r^2 + r + 1/4.
-	if (d > 0 && (uint64_t)d > r)
+	if (d > r)
 		++r;
 
 	return r;
@@ -2866,7 +2869,6 @@ sqrtD (_Decimal64 x)
 {
 	int special, p10, sign, mantdig, s, e, exact;
 	uint64_t mant, q;
-	go_u128 X;
 
 	special = decode64 (&x, &mant, &p10, &sign);
 	switch (special) {
@@ -2876,8 +2878,7 @@ sqrtD (_Decimal64 x)
 		return sign ? -(_Decimal64)NAN : x;
 	default:
 		if (mant == 0) {
-			// +-0 (including non-canonical encodings, which
-			// are zeros with the encoded exponent) gives +-0
+			// +-0 (including non-canonical encodings) gives +-0
 			// with exponent floor(p10 / 2).
 			return make64 (0, (p10 - (p10 & 1)) / 2, sign);
 		}
@@ -2899,8 +2900,7 @@ sqrtD (_Decimal64 x)
 	// Add enough zeros to transform this into a correctly-rounded
 	// integer square root problem.  The root then has exactly 16
 	// digits.
-	X = mant * u128_pow10 (2 * s);
-	q = isqrt128_nearest (X, &exact);
+	q = isqrt128_nearest (mant * u128_pow10 (2 * s), &exact);
 
 	e = p10 / 2 - s;
 	if (q == DECIMAL64_MAX_MANT + 1) {
