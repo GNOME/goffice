@@ -191,6 +191,7 @@ decode64_bis (_Decimal64 const *args0, uint64_t *pmant, int *pp10, int *sign)
 
 	if (((d64 >> 59) & 15) == 15) {
 		special = ((d64 >> 58) & 1) ? CLS_NAN : CLS_INF;
+		mant = 0;
 	} else {
 		if (((d64 >> 61) & 3) == 3) {
 			p10 = DECIMAL64_BIAS + ((d64 >> 51) & 0x3ff);
@@ -199,14 +200,16 @@ decode64_bis (_Decimal64 const *args0, uint64_t *pmant, int *pp10, int *sign)
 			p10 = DECIMAL64_BIAS + ((d64 >> 53) & 0x3ff);
 			mant = d64 & ((1ul << 53) - 1);
 		}
-		if (mant > DECIMAL64_MAX_MANT)
-			special = CLS_INVALID; // Invalid (>= 10^16)
+		if (mant > DECIMAL64_MAX_MANT) {
+			// A non-canonical encoding is a zero, and it keeps
+			// its exponent (IEEE 754-2008, 3.5.2).
+			special = CLS_INVALID;
+			mant = 0;
+		}
 	}
 
-	// A non-canonical encoding is a zero, and it keeps its exponent
-	// (IEEE 754-2008, 3.5.2).
 	if (pp10) *pp10 = (special >= CLS_NAN ? 0 : p10);
-	if (pmant) *pmant = (special ? 0 : mant);
+	if (pmant) *pmant = mant;
 
 	return special;
 }
@@ -2780,72 +2783,61 @@ fmodD (_Decimal64 x, _Decimal64 y)
 }
 
 
-// Approximate conversion of an unsigned 128 bit integer to double, good to
-// a couple of ulps and independent of the rounding mode.  That is enough
-// for estimates.
-static inline double
-u128_to_double (go_u128 x)
-{
-	return (double)(uint64_t)(x >> 64) * 18446744073709551616.0 +
-		(double)(uint64_t)x;
-}
-
-// floor (sqrt (x)) for any x.
+// round (sqrt (x)) for 0 < x < 2^110.  (The largest argument we need is
+// just below 10^32, which is about 2^106.4.)
 //
 // This starts with a hardware square root in double, which is good to about
-// 53 bits, and then does one Newton step in double with an exact integer
-// residual, which makes the estimate good to within a unit or so even when
-// the root is much larger than 2^53.  Finally, the exact integer inequalities
-// r^2 <= x < (r+1)^2 are enforced.  Those loops are what makes the result
-// right: the floating point part only affects how many steps they take,
-// typically zero or one, so the result does not depend on the rounding mode
-// or on the quality of sqrt ().
+// 53 bits, and then enforces the exact integer inequalities r^2 <= x <
+// (r+1)^2 by stepping.  Those loops are what makes the result right: the
+// floating point part only affects how many steps they take, so the result
+// does not depend on the rounding mode or on the quality of sqrt ().  In
+// tests, the loops take no steps or one step for most arguments and no
+// more than 3 steps for the ones we use (7 for any x < 2^110), whatever the
+// rounding mode.
+//
+// The restriction on x is what lets us work with the residual d = x - r^2
+// as a signed 64 bit number: it is computed modulo 2^64 from the low half
+// of x, which gives the right value as long as |d| < 2^63.  For x < 2^110,
+// we have r < 2^55.  Even with directed rounding the relative error of the
+// double estimate is below 2^-50, so it is off by at most about 2^5 and
+// initially |d| < 2^61.  (Measured worst case: 2^58.6.)  The same bounds
+// keep 2r + 1 well inside int64_t.
 static uint64_t
-isqrt128 (go_u128 x)
+isqrt128_nearest (go_u128 x, int *exact)
 {
-	double rd;
-	uint64_t r;
-	go_u128 sq;
-	int64_t adj;
+	uint64_t hi = (uint64_t)(x >> 64), lo = (uint64_t)x, r;
+	int64_t d;
 
-	if (x == 0)
-		return 0;
+	r = (uint64_t)sqrt ((double)hi * 0x1p64 + (double)lo);
 
-	rd = sqrt (u128_to_double (x));
-	// For x close to 2^128, rd can be 2^64.
-	r = rd >= 18446744073709551616.0 ? UINT64_MAX : (uint64_t)rd;
+	// d = x - r^2.
+	// g_assert ((x >> 110) == 0);
+	d = (int64_t)(lo - r * r);
 
-	// Newton: r + (x - r^2) / (2r), with an exact numerator.
-	sq = (go_u128)r * r;
-	if (sq <= x)
-		adj = (int64_t)(u128_to_double (x - sq) / (2.0 * (double)r));
-	else
-		adj = -(int64_t)(u128_to_double (sq - x) / (2.0 * (double)r));
-	if (adj != 0) {
-		if (adj > 0 && (uint64_t)adj > UINT64_MAX - r)
-			r = UINT64_MAX;
-		else
-			r += (uint64_t)adj;
-		sq = (go_u128)r * r;
-	}
-
-	// Make r exactly floor (sqrt (x)), i.e., r^2 <= x < (r+1)^2.  Only
-	// one of the two directions can be needed: if r is too big, it ends up
-	// at the first value that is not, and the value just above it was
-	// too big.  We keep sq = r^2 up to date by adding or subtracting, which
-	// saves multiplications.  (r + 1)^2 would overflow for r == UINT64_MAX,
-	// but then there is nothing to add.
-	if (sq > x) {
+	// Make r exactly floor (sqrt (x)), i.e., d >= 0 and d <= 2r, which is
+	// r^2 <= x < (r+1)^2.  Only one of the two directions can be needed:
+	// if r is too big, it ends up at the first value that is not, and the
+	// value just above it was too big.  We keep d up to date by adding or
+	// subtracting, which saves multiplications.  Note that r >= 1 since
+	// x >= 1.
+	if (d < 0) {
 		do {
-			sq -= 2 * (go_u128)r - 1;  // (r-1)^2
+			d += 2 * (int64_t)r - 1;  // x - (r-1)^2
 			r--;
-		} while (sq > x);
+		} while (d < 0);
 	} else {
-		while (r != UINT64_MAX && sq + 2 * (go_u128)r + 1 <= x) {
-			sq += 2 * (go_u128)r + 1;  // (r+1)^2
+		while (d > 2 * (int64_t)r) {
+			d -= 2 * (int64_t)r + 1;  // x - (r+1)^2
 			r++;
 		}
 	}
+
+	*exact = (d == 0);
+
+	// Round up, if needed.  There are no ties: that would need
+	// x = r^2 + r + 1/4.
+	if (d > 0 && (uint64_t)d > r)
+		++r;
 
 	return r;
 }
@@ -2874,7 +2866,7 @@ sqrtD (_Decimal64 x)
 {
 	int special, p10, sign, mantdig, s, e, exact;
 	uint64_t mant, q;
-	go_u128 X, r;
+	go_u128 X;
 
 	special = decode64 (&x, &mant, &p10, &sign);
 	switch (special) {
@@ -2908,14 +2900,7 @@ sqrtD (_Decimal64 x)
 	// integer square root problem.  The root then has exactly 16
 	// digits.
 	X = mant * u128_pow10 (2 * s);
-	q = isqrt128 (X);
-
-	// Round up, if needed.  There are no ties: that would need
-	// X = q^2 + q + 1/4.
-	r = X - (go_u128)q * q;
-	exact = (r == 0);
-	if (r > q)
-		++q;
+	q = isqrt128_nearest (X, &exact);
 
 	e = p10 / 2 - s;
 	if (q == DECIMAL64_MAX_MANT + 1) {
@@ -3151,6 +3136,20 @@ _go_decimal_init (void)
 		g_printerr ("Decimal64 numbers are not bis encoded.\n");
 		g_printerr ("(Got 0x%lx, expected 0x%lx)\n", u64, expected);
 		abort ();
+	}
+
+	{
+		// isqrt128_nearest relies on the conversion of an out-of-range
+		// uint64_t to int64_t wrapping around.  C only says that it
+		// is implementation defined, but every compiler we care
+		// about does the obvious thing.  Make sure.  (The volatile
+		// makes sure that this is not just folded away.)
+		volatile uint64_t big = (uint64_t)-16;
+		volatile uint64_t min = (uint64_t)1 << 63;
+		if ((int64_t)big != -16 || (int64_t)min != INT64_MIN) {
+			g_printerr ("Conversion from uint64_t to int64_t does not wrap around.\n");
+			abort ();
+		}
 	}
 
 	init_decimal_printf_support ();
