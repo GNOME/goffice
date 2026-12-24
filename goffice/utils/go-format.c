@@ -6240,7 +6240,7 @@ go_format_new_from_XL (char const *str)
 {
 	GOFormat *format;
 
-	g_return_val_if_fail (str != NULL, go_format_general ());
+	g_return_val_if_fail (str != NULL, go_format_ref (go_format_general ()));
 
 	format = g_hash_table_lookup (style_format_hash, str);
 
